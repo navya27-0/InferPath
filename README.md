@@ -38,17 +38,17 @@ InferPath is a **research prototype with production-style safeguards** that rout
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Always-Large** (`System_A`) | 67.5% `[SIMULATED]` | 81.8% | $0.0297 `[CALCULATED]` | 91.9 ms | 136.0 ms | Mock Tier D |
 | **Always-Small** (`System_Small`) | 67.5% `[SIMULATED]` | 81.8% | $0.0006 `[CALCULATED]` | 38.3 ms | 71.0 ms | Mock Tier C |
-| **InferPath** (`System_C`) | 63.7% `[SIMULATED]` | 77.3% | $0.0087 `[CALCULATED]` | 27.7 ms | 64.1 ms | Multi-Tier Router |
+| **InferPath** (`System_C`) | 63.7% `[SIMULATED]` | 77.3% | $0.0087 `[CALCULATED]` | 26.8 ms | 50.6 ms | Multi-Tier Router |
 
 **Reading both baselines honestly:**
-- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **70.7%** ($0.0087 vs $0.0297) and mean latency by **69.9%** (27.7 ms vs 91.9 ms), trading off **-3.8 percentage points** in overall pass rate (63.7% vs 67.5%).
-- **vs. Always-Small (`System_Small`)**: Faster (27.7 ms vs 38.3 ms) via local Tier A/B execution and exact caching, **but 14.5x more expensive ($0.0087 vs $0.0006) and -3.8 percentage points in pass rate (63.7% vs 67.5%)**. The extra cost comes from Tier D escalations (validation fallback + statically escalated reasoning items). On the 16 public `templated_documents` items, fixing English-only template gating, `leave_application` header ordering, `'to client ...'` extraction, and clarification scoring lifted `System_C` from **9/16** to **13/16** (vs **15/16** for `System_A`). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.
+- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **70.7%** ($0.0087 vs $0.0297) and mean latency by **70.8%** (26.8 ms vs 91.9 ms), trading off **-3.8 percentage points** in overall pass rate (63.7% vs 67.5%).
+- **vs. Always-Small (`System_Small`)**: Faster (26.8 ms vs 38.3 ms) via local Tier A/B execution and exact caching, **but 14.5x more expensive ($0.0087 vs $0.0006) and -3.8 percentage points in pass rate (63.7% vs 67.5%)**. The extra cost comes from Tier D escalations (validation fallback + statically escalated reasoning items). On the 16 public `templated_documents` items, `System_C` moved from **9/16** to **13/16** (vs **15/16** for `System_A`) through both handler/routing fixes (2 items: English-only template gating and `leave_application` header ordering) and clarification-scoring changes (2 items). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.
 
 **Live-Provider Status:**
 - *No live-provider run is currently committed.* Use [`scripts/run_real_evaluation.py`](scripts/run_real_evaluation.py) with `OPENROUTER_API_KEY` to run `Always-Small`, `Always-Large`, and `InferPath` with caching off across the frozen 64-item balanced, public `test` subset ([`data/heldout_real_subset.json`](data/heldout_real_subset.json)).
 
 **Full Evaluation & Methods (moved to `docs/`):**
-- Full 11-system + ablation tables, per-task-family breakdown, Pareto frontiers, and diagnostic `test`-split failure analysis (`19.4%` mock coverage): [`docs/evaluation.md`](docs/evaluation.md)
+- Full 12-system + ablation tables (`dev` and `test`), Pareto frontiers, and outcome-trained router calibration: [`docs/evaluation.md`](docs/evaluation.md)
 - Capability taxonomy, verification ledger, adversarial privacy probes (`38.5%` obfuscation FNR), and human study details ($\kappa_w = 0.8594$ `[MEASURED]`): [`docs/claims_and_evidence.md`](docs/claims_and_evidence.md)
 <!-- RESULTS_TABLE_END -->
 
