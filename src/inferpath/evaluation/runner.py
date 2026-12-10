@@ -450,7 +450,7 @@ def run_full_benchmark_suite(
             "> [!NOTE]\n"
             "> **Simulated Workload & Reproducibility Notice**: Results are evaluated under reproducible offline simulated workloads using deterministic mock adapters. The `± 0.00%` standard deviation demonstrates deterministic pipeline and harness reproducibility across trials, not natural LLM variance.\n\n"
         )
-        if split == "test":
+        if split == "test" and (unrec_count_sys_c > 0 or mock_cov_sys_c < 0.99):
             f.write(
                 "> [!WARNING]\n"
                 "> **Mock-Coverage & Distribution Diagnostics (`test` split)**: Held-out simulated evaluation "
@@ -461,6 +461,17 @@ def run_full_benchmark_suite(
                 f"mock adapter keyword omission rather than generalized LLM routing capability. "
                 "This evaluation is retained for diagnostic provenance and simulated test harness analysis; "
                 "it should not be presented as evidence that the router generalizes well.\n\n"
+            )
+        elif split == "test":
+            f.write(
+                "> [!NOTE]\n"
+                "> **Simulated `test`-Split Scope & Diagnostics**: Mock adapter coverage on this split is "
+                f"`{mock_cov_sys_c * 100:.1f}%` (`{unrec_count_sys_c}` unrecognized mock completions). "
+                f"System C achieved **{cost_red:.1f}%** modeled cost reduction and **{lat_red:.1f}%** latency reduction "
+                f"({sys_c_lat_mean:.1f} ms vs {sys_a_lat_mean:.1f} ms) relative to Always-Large (System A), with "
+                f"$\\Delta Q = {delta_q:+.1f}\\%$ (95% CI `[{quality_diff_ci['ci_lower'] * 100:.1f}%, {quality_diff_ci['ci_upper'] * 100:.1f}%]`). "
+                "Because all completions come from deterministic mock adapters, these figures remain offline "
+                "simulated results rather than live-provider generalization evidence.\n\n"
             )
         else:
             f.write(
