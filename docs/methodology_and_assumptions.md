@@ -9,7 +9,7 @@
 
 ## 1. Research Context and Governance
 
-InferPath is an empirical research prototype investigating **resource-aware inference routing**. Modern LLM deployments frequently route every query to massive frontier models (e.g., Claude 3.7 Sonnet, GPT-4o) regardless of task complexity. InferPath evaluates whether a multi-tier pipeline—combining canonical response caching, deterministic rules, templated string synthesis, and small SLMs (e.g., Gemini 2.5 Flash, LLaMA 3.1 8B) with bounded fallback to frontier models—can dramatically reduce dollar expenditure, compute latency, and estimated datacenter resource consumption while maintaining strict quality, privacy, and correctness guarantees.
+InferPath is an empirical research prototype investigating **resource-aware inference routing**. Modern LLM deployments frequently route every query to massive frontier models (e.g., Claude 3.7 Sonnet, GPT-4o) regardless of task complexity. InferPath evaluates whether a multi-tier pipeline—combining canonical response caching, deterministic rules, templated string synthesis, and small SLMs (e.g., Gemini 2.5 Flash, LLaMA 3.1 8B) with bounded fallback to frontier models—can reduce dollar expenditure, compute latency, and estimated datacenter resource consumption under explicit tier quality-prior filters, deterministic output validators, and caller-declared privacy boundaries.
 
 ### 1.1 Non-Negotiable Governance Principles
 1. **Zero Metric Fabrication**: Every reported quantitative result originates directly from reproducible execution logs and frozen benchmark manifests. No metrics are invented, interpolated, or projected.

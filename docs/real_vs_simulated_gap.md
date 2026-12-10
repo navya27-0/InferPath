@@ -24,7 +24,7 @@ This document provides a rigorous, transparent comparative analysis between Infe
 | **Token Usage** | Approximate deterministic token counts calculated from text length | Genuine provider-reported prompt & completion tokens via response headers | Live tokens fluctuate by temperature and prompt structure; pricing calculations match actual bills. |
 | **Economic Accounting** | Static snapshot pricing table (`pricing_table_2026_10.yaml`) | Dynamic provider billing matching exact OpenRouter credit deductions | Preserves reproducibility against provider price changes while verifying billing accuracy. |
 | **Failure Modes** | Synthetic injected errors via reproducible random seed | Real-world HTTP 429 (rate limits), 502/503 (upstream downtime), and timeouts | Requires production resilience: circuit breakers, bounded retries, and rate limiters. |
-| **Data Privacy** | Local memory evaluation, zero external socket transmission | External TLS transmission for public queries; Stage 1 local interception for private queries | Stage 1 privacy enforcer guarantees zero bytes of confidential data reach external networks. |
+| **Data Privacy** | Local memory evaluation, zero external socket transmission | External TLS transmission for public queries; Stage 1 local interception for private queries | Stage 1 privacy enforcer blocks declared `internal`/`confidential` inputs from external calls; regex DLP acts as a backup safeguard (`38.5%` obfuscated FNR). |
 
 ---
 
@@ -59,8 +59,8 @@ To execute a genuine live-provider benchmark on a curated sample:
 export OPENROUTER_API_KEY="sk-or-v1-..."      # macOS / Linux
 $env:OPENROUTER_API_KEY = "sk-or-v1-..."     # Windows PowerShell
 
-# 2. Run the curated real-provider benchmark (20 items, $2.00 safety budget ceiling)
-python scripts/run_real_evaluation.py --sample-size 20 --max-budget 2.0
+# 2. Run the frozen 64-item held-out real comparison (caching off, $2.00 safety budget ceiling)
+python scripts/run_real_evaluation.py --split test --sample-size 64 --max-budget 2.0
 ```
 
 All outputs and telemetry records are saved strictly with `[MEASURED]` provenance tags to `data/results/real/`.

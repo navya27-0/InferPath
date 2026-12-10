@@ -16,10 +16,10 @@ The evaluation rigorously tests five candidate routing architectures (**System A
 ### Key Empirical Findings
 
 1. **Inference Cost**: InferPath (System C) achieved an **84.9% cost reduction** compared to the Large-Model Baseline (System A) ($0.00410 vs $0.02720 per batch), and a **79.5% cost reduction** compared to the Cache + Rules + Large baseline (System B) ($0.00410 vs $0.02000).
-2. **Quality & Correctness Under Privacy Enforcement**: System C achieved a **63.1% quality pass rate** on the overall dev dataset, and **76.5%** on public items. The remaining 17.5% of items are internal or confidential queries intentionally intercepted by Stage 1 privacy guardrails (HTTP 403 Privacy Violation), demonstrating zero unintended data leakage.
-3. **Latency**: System C delivered a **71.2% reduction in mean latency** (from 89.5 ms to 25.8 ms, equivalent to a 3.47× speedup) compared to System A, and a **61.6% reduction** compared to System B (25.8 ms vs 67.2 ms, 2.6× speedup).
-4. **Environmental Footprint**: Under explicit datacenter energy and water boundaries, System C reduced electricity consumption by **84.2%** (1.862 Wh vs 11.811 Wh) and operational water footprint by **84.2%** (4.468 mL vs 28.347 mL).
-5. **Learned vs. Constraint Routing**: While the machine-learned router (`System_Learned`) acts as a proof-of-concept classifier evaluated on a synthetic calibration corpus, the constraint-aware router (`System_C`) guarantees deterministic adherence to caller-specified quality ($Q_{\min}$), budget ($B_{\max}$), and latency ($L_{\max}$) ceilings.
+2. **Quality & Privacy Enforcement Scope**: System C achieved a **63.1% quality pass rate** on the overall dev dataset, and **76.5%** on public items. The remaining 17.5% of items are caller-declared internal or confidential queries intentionally intercepted before external dispatch by Stage 1 privacy rules (HTTP 403 Privacy Violation), ensuring zero external transmission of declared private inputs (pattern-based DLP acts only as a backup layer on public prompts; see [`docs/privacy_evaluation.md`](privacy_evaluation.md)).
+3. **Latency**: System C delivered a **71.2% reduction in mean latency** (from 89.5 ms to 25.8 ms, equivalent to a 3.47× speedup) compared to System A, and beat **System Small** slightly in latency (25.8 ms vs 26.6–29.1 ms), while costing roughly 10× more than Always-Small ($0.00410 vs $0.00040) due to Tier D escalations.
+4. **Environmental Footprint**: Under explicit datacenter energy and water boundaries, System C reduced estimated electricity consumption by **84.2%** (1.862 Wh vs 11.811 Wh) and estimated operational water footprint by **84.2%** (4.468 mL vs 28.347 mL) relative to System A.
+5. **Learned vs. Constraint Routing**: While the machine-learned router (`System_Learned`) acts as a proof-of-concept classifier evaluated on a synthetic calibration corpus, the constraint-aware router (`System_C`) filters candidate tiers deterministically against budget ($B_{\max}$), latency ($L_{\max}$), and tier quality priors ($\hat{Q}(t) \ge Q_{\min}$), paired with post-execution structural validators (`validation_passed`). Passing these checks does not prove an individual answer meets a numeric semantic quality score.
 
 ---
 
@@ -189,6 +189,7 @@ All environmental metrics are labeled strictly as `estimated` and derived from t
 - **Frozen Protocol Hash**: Registered in `configs/experiments/registered_test_configs.json`.
 - **Offline Hermetic Execution**: The default evaluation harness runs entirely offline with zero external network access, utilizing deterministic mock model adapters with provenance `simulated`.
 - **Leakage Prevention**: Zero task family overlap exists between `dev` and `test` splits.
+- **Held-Out Live Protocol**: [`scripts/run_real_evaluation.py`](../scripts/run_real_evaluation.py) defaults to the frozen 64-item balanced non-sensitive subset ([`data/heldout_real_subset.json`](../data/heldout_real_subset.json), 8 categories × 8 public prompts from `test`), comparing `System_Small`, `System_A`, and `System_C` with caching disabled first, and computing cost per successful answer, per-task breakdowns, p50/p95 latency, and prompt-ID-paired task-family-clustered bootstrap CIs.
 - **Real Mode Safeguards**: Running in `--mode real` writes strictly to `data/results/real/` and requires `OPENROUTER_API_KEY`, refusing silent mock degradation.
 
 ---
