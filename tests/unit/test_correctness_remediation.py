@@ -89,15 +89,16 @@ def test_pipeline_blocks_fallback_when_tier_d_ineligible(pricing_table: PricingT
     """Fallback from failed Tier C to Tier D is blocked when Tier D is not eligible."""
     pipeline = RequestPipeline(
         pricing_table=pricing_table,
+        routing_strategy="rule_based",
         validator=LengthValidator(default_min_chars=10000),  # Will fail Tier C
     )
 
-    # Force a decision where Tier D is NOT eligible (e.g., maximum_cost_usd is low)
+    # Force a decision where Tier C fits budget (~$0.0003) but Tier D (~$0.005) does not
     req = UserRequest(
         request_id="req_ineligible_d",
         prompt="Write a brief greeting.",
         privacy_class=PrivacyClass.PUBLIC,
-        task_parameters=TaskParameters(maximum_cost_usd=0.00001),  # Tier D is ~$0.005
+        task_parameters=TaskParameters(maximum_cost_usd=0.001),
     )
 
     # Router will evaluate Tier D as ineligible
@@ -112,14 +113,15 @@ def test_pipeline_blocks_fallback_when_latency_constraint_violated(pricing_table
     """Fallback to Tier D is blocked when request requires maximum_latency_ms < 250ms."""
     pipeline = RequestPipeline(
         pricing_table=pricing_table,
+        routing_strategy="rule_based",
         validator=LengthValidator(default_min_chars=10000),  # Will fail Tier C
     )
 
     req = UserRequest(
         request_id="req_tight_latency",
-        prompt="Explain photosynthesis.",
+        prompt="Draft a short note on photosynthesis.",
         privacy_class=PrivacyClass.PUBLIC,
-        task_parameters=TaskParameters(maximum_latency_ms=100.0),
+        task_parameters=TaskParameters(maximum_latency_ms=150.0),
     )
 
     res = pipeline.execute(req)

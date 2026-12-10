@@ -491,13 +491,14 @@ def test_budget_tracker_enforces_run_scope_sequentially(
     db_path = str(tmp_path / "cache_budget_seq.db")
     pipeline = RequestPipeline(
         pricing_table=pricing_table,
+        routing_strategy="rule_based",
         cache=ExactCache(db_path=db_path),
         budget_tracker=budget,
     )
 
     req1 = UserRequest(
         request_id="b_req1",
-        prompt="Explain benefits of static typing.",
+        prompt="Draft a short note on static typing.",
         privacy_class=PrivacyClass.PUBLIC,
     )
     res1 = pipeline.execute(req1)
@@ -508,7 +509,7 @@ def test_budget_tracker_enforces_run_scope_sequentially(
     # Request 2 estimated cost exceeds remaining budget
     req2 = UserRequest(
         request_id="b_req2",
-        prompt="Explain quantum teleportation and entanglement in detail.",
+        prompt="Draft a detailed guide on dynamic typing and runtime checks.",
         privacy_class=PrivacyClass.PUBLIC,
     )
     with pytest.raises(BudgetExceededError, match="exceeds remaining budget"):

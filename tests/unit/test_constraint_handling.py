@@ -75,6 +75,7 @@ def constraint_pipeline(tmp_path, pricing_table):
         settings=settings,
         pricing_table=pricing_table,
         cache=ExactCache(db_path=db_path),
+        routing_strategy="rules",
         validator=validator,
         small_adapter=small_adapter,
         large_adapter=large_adapter,
@@ -171,13 +172,13 @@ def test_quality_plus_cost_limit_fallback_check(constraint_pipeline):
 
 
 def test_quality_plus_latency_limit_fallback_check(constraint_pipeline):
-    """Quality limit ok (0.90) but latency too tight (<250ms) blocks fallback."""
+    """Quality limit ok (0.70) for Tier C, but latency too tight (<450ms) blocks Tier D fallback."""
     req = UserRequest(
         request_id="req_qual_ok_lat_tight",
         prompt="Format output as JSON: fast summary",
         task_parameters=TaskParameters(
             expected_format="json",
-            minimum_quality=0.90,
+            minimum_quality=0.70,
             maximum_latency_ms=150.0,
         ),
     )
@@ -192,13 +193,13 @@ def test_quality_plus_latency_limit_fallback_check(constraint_pipeline):
 
 
 def test_all_three_constraints_simultaneously_satisfied(constraint_pipeline):
-    """Quality (0.85), cost ($0.50), and latency (1000ms) all satisfied -> fallback executes."""
+    """Quality (0.70), cost ($0.50), and latency (1000ms) all satisfied -> fallback executes."""
     req = UserRequest(
         request_id="req_all_three_ok",
         prompt="Format output as JSON: standard extraction",
         task_parameters=TaskParameters(
             expected_format="json",
-            minimum_quality=0.85,
+            minimum_quality=0.70,
             maximum_cost_usd=0.50,
             maximum_latency_ms=1000.0,
         ),
@@ -217,7 +218,10 @@ def test_impossible_constraints_fail_fast():
     pricing = PricingTable(
         effective_date="2026-10-01",
         source="Test",
-        rates_per_1m={"google/gemini-2.5-flash": {"prompt": 0.075, "completion": 0.30}},
+        rates_per_1m={
+            "google/gemini-2.5-flash": {"prompt": 0.075, "completion": 0.30},
+            "anthropic/claude-3.7-sonnet": {"prompt": 3.0, "completion": 15.0},
+        },
     )
 
     small_adapter = MockSmallModel(
@@ -398,3 +402,110 @@ async def test_async_deterministic_routes_reject_infeasible_latency_constraints(
     with pytest.raises(ConstraintsUnsatisfiableError) as exc_async:
         await constraint_pipeline.execute_async(req_async_zero)
     assert "latency" in exc_async.value.unsatisfied_constraints or "latency" in str(exc_async.value)
+
+
+def test_router_prefers_large_but_budget_allows_only_small_reselects_small_adapter(
+    tmp_path, pricing_table
+):
+    """When router prefers Tier D but budget allows only Tier C, reselect Tier C and call only small_adapter."""
+    db_path = str(tmp_path / "reselect.db")
+    settings = Settings()
+    settings.database_path = db_path
+    settings.routing.enable_fallback = False
+
+    small_calls: list[str] = []
+    large_calls: list[str] = []
+
+    class RecordingSmall(MockSmallModel):
+        def generate(self, prompt: str, max_tokens: int = 512, **kwargs):
+            small_calls.append(prompt)
+            return super().generate(prompt, max_tokens=max_tokens, **kwargs)
+
+    class RecordingLarge(MockLargeModel):
+        def generate(self, prompt: str, max_tokens: int = 512, **kwargs):
+            large_calls.append(prompt)
+            return super().generate(prompt, max_tokens=max_tokens, **kwargs)
+
+    pipeline = RequestPipeline(
+        settings=settings,
+        pricing_table=pricing_table,
+        cache=ExactCache(db_path=db_path),
+        routing_strategy="quality_only",  # Prefers LARGE_MODEL_D
+        small_adapter=RecordingSmall(
+            model_id="google/gemini-2.5-flash",
+            prompt_price_per_1m=0.075,
+            completion_price_per_1m=0.30,
+        ),
+        large_adapter=RecordingLarge(
+            model_id="anthropic/claude-3.7-sonnet",
+            prompt_price_per_1m=3.0,
+            completion_price_per_1m=15.0,
+        ),
+    )
+
+    req = UserRequest(
+        request_id="req_reselect_small",
+        prompt="Classify this customer support ticket as billing or technical",
+        task_parameters=TaskParameters(
+            minimum_quality=0.70,
+            maximum_cost_usd=0.0002,  # Allows SMALL_MODEL_C (~$0.00001) but excludes LARGE_MODEL_D (~$0.001)
+        ),
+    )
+
+    result = pipeline.execute(req)
+    assert result.final_tier == RouteTier.SMALL_MODEL_C
+    assert len(small_calls) == 1
+    assert len(large_calls) == 0
+    assert any(step.get("step") == "constraint_reselection" for step in result.route_trace)
+
+
+def test_neither_model_tier_feasible_makes_zero_adapter_calls(tmp_path, pricing_table):
+    """When neither Tier C nor Tier D is feasible, fail fast before calling any adapter."""
+    db_path = str(tmp_path / "infeasible_zero_calls.db")
+    settings = Settings()
+    settings.database_path = db_path
+
+    small_calls: list[str] = []
+    large_calls: list[str] = []
+
+    class RecordingSmall(MockSmallModel):
+        def generate(self, prompt: str, max_tokens: int = 512, **kwargs):
+            small_calls.append(prompt)
+            return super().generate(prompt, max_tokens=max_tokens, **kwargs)
+
+    class RecordingLarge(MockLargeModel):
+        def generate(self, prompt: str, max_tokens: int = 512, **kwargs):
+            large_calls.append(prompt)
+            return super().generate(prompt, max_tokens=max_tokens, **kwargs)
+
+    pipeline = RequestPipeline(
+        settings=settings,
+        pricing_table=pricing_table,
+        cache=ExactCache(db_path=db_path),
+        routing_strategy="system_c",
+        small_adapter=RecordingSmall(
+            model_id="google/gemini-2.5-flash",
+            prompt_price_per_1m=0.075,
+            completion_price_per_1m=0.30,
+        ),
+        large_adapter=RecordingLarge(
+            model_id="anthropic/claude-3.7-sonnet",
+            prompt_price_per_1m=3.0,
+            completion_price_per_1m=15.0,
+        ),
+    )
+
+    req = UserRequest(
+        request_id="req_neither_feasible",
+        prompt="Explain distributed consensus algorithms",
+        task_parameters=TaskParameters(
+            minimum_quality=0.70,
+            maximum_cost_usd=0.0000001,  # Neither Tier C nor Tier D can meet this
+        ),
+    )
+
+    with pytest.raises(ConstraintsUnsatisfiableError):
+        pipeline.execute(req)
+
+    assert len(small_calls) == 0
+    assert len(large_calls) == 0

@@ -30,6 +30,10 @@ class OpenRouterSettings(BaseModel):
 class RoutingSettings(BaseModel):
     """Operational toggles, cache TTLs, and thresholds for the routing pipeline."""
 
+    strategy: str = Field(
+        default="system_c",
+        description="Default routing strategy ('system_c', 'rules', 'system_a', 'system_small', etc.)",
+    )
     enable_cache: bool = Field(default=True)
     enable_fallback: bool = Field(default=True)
     default_cache_ttl_seconds: int = Field(default=86400)
@@ -268,6 +272,9 @@ def load_settings(base_dir: Path | None = None) -> Settings:
     env_enable_cache = os.getenv("INFERPATH_ENABLE_CACHE")
     if env_enable_cache is not None:
         settings.routing.enable_cache = env_enable_cache.strip().lower() in ("true", "1", "yes")
+    env_strategy = os.getenv("INFERPATH_ROUTING_STRATEGY")
+    if env_strategy is not None and env_strategy.strip():
+        settings.routing.strategy = env_strategy.strip()
 
     env_enable_fallback = os.getenv("INFERPATH_ENABLE_FALLBACK")
     if env_enable_fallback is not None:

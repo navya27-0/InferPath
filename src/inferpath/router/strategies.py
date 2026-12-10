@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import random
 import re
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -160,6 +161,8 @@ class BaseRouter:
 class AlwaysLargeRouter(BaseRouter):
     """Always-Large baseline router: selects Tier D while respecting privacy blocks."""
 
+    permits_constraint_reselection: bool = False
+
     def route(self, request: UserRequest) -> RoutingDecision:
         analysis = self.analyzer.analyze(request)
 
@@ -201,6 +204,8 @@ class AlwaysLargeRouter(BaseRouter):
 
 class AlwaysSmallRouter(BaseRouter):
     """Always-Small baseline router: selects Tier C while respecting privacy blocks."""
+
+    permits_constraint_reselection: bool = False
 
     def route(self, request: UserRequest) -> RoutingDecision:
         analysis = self.analyzer.analyze(request)
@@ -1809,3 +1814,404 @@ def evaluate_learned_router(
         },
         "average_routing_regret_usd": round(avg_routing_regret, 6),
     }
+
+
+class OutcomeTrainedLearnedRouter(BaseRouter):
+    """Outcome-trained router predicting P(pass | pre-routing features, tier).
+
+    Trained on dev-split eligible prompt-tier outcome rows from ``OracleEvaluator``,
+    selecting the least-cost feasible tier whose predicted success probability
+    clears a validation-frozen threshold.
+    """
+
+    TIER_ORDER: tuple[RouteTier, ...] = (
+        RouteTier.DETERMINISTIC_A,
+        RouteTier.TEMPLATE_B,
+        RouteTier.SMALL_MODEL_C,
+        RouteTier.LARGE_MODEL_D,
+    )
+
+    TIER_ESTIMATED_COST: dict[RouteTier, float] = {
+        RouteTier.DETERMINISTIC_A: 0.0,
+        RouteTier.TEMPLATE_B: 0.0,
+        RouteTier.SMALL_MODEL_C: 0.000015,
+        RouteTier.LARGE_MODEL_D: 0.000600,
+    }
+
+    def __init__(
+        self,
+        model: Any,
+        threshold: float = 0.70,
+        tier_pass_rates: dict[str, float] | None = None,
+        routing_settings: RoutingSettings | None = None,
+        pricing_table: PricingTable | None = None,
+    ):
+        super().__init__(routing_settings=routing_settings, pricing_table=pricing_table)
+        self._model = model
+        self.threshold = float(threshold)
+        self.tier_pass_rates = tier_pass_rates or {}
+        self._feature_helper = LearnedRouter(
+            routing_settings=routing_settings, pricing_table=pricing_table
+        )
+
+    @staticmethod
+    def build_tier_feature_vector(
+        base_features: np.ndarray,
+        tier: RouteTier,
+    ) -> np.ndarray:
+        """Concatenates pre-routing features with a 4-dim one-hot tier indicator."""
+        one_hot = np.array(
+            [1.0 if t == tier else 0.0 for t in OutcomeTrainedLearnedRouter.TIER_ORDER],
+            dtype=np.float64,
+        )
+        return np.concatenate([base_features, one_hot])
+
+    def predict_tier_success_probability(
+        self, request: UserRequest, analysis: RequestAnalysis, tier: RouteTier
+    ) -> float:
+        base = self._feature_helper._extract_features(request, analysis)
+        x = self.build_tier_feature_vector(base, tier).reshape(1, -1)
+        probs = self._model.predict_proba(x)[0]
+        # Class 1 is 'passed == True'
+        if len(probs) == 1:
+            return float(self._model.classes_[0])
+        pos_idx = list(self._model.classes_).index(1)
+        return float(probs[pos_idx])
+
+    def route(self, request: UserRequest) -> RoutingDecision:
+        analysis = self.analyzer.analyze(request)
+
+        # Stage 1: Privacy Guardrail Invariant (R01)
+        if request.privacy_class in (
+            PrivacyClass.INTERNAL,
+            PrivacyClass.CONFIDENTIAL_PRIVATE,
+        ):
+            can_transmit, reason = self.privacy_enforcer.can_transmit_externally(
+                request, RouteTier.SMALL_MODEL_C
+            )
+            if not can_transmit:
+                decision = RoutingDecision(
+                    selected_tier=RouteTier.SMALL_MODEL_C,
+                    eligible_tiers=[],
+                    rule_id="R01",
+                    confidence=1.0,
+                    reason=reason or "Privacy policy strictly prohibits external transmission.",
+                    time_sensitive=False,
+                    cache_eligible=False,
+                )
+                self._log_decision_safely(request, decision)
+                return decision
+
+        # Determine structurally eligible candidate tiers
+        candidates: list[RouteTier] = []
+        if analysis.task_intent in (
+            "arithmetic",
+            "unit_conversion",
+            "date_formatting",
+            "json_validation",
+        ):
+            candidates.append(RouteTier.DETERMINISTIC_A)
+        if analysis.template_id:
+            candidates.append(RouteTier.TEMPLATE_B)
+        candidates.extend([RouteTier.SMALL_MODEL_C, RouteTier.LARGE_MODEL_D])
+
+        scored: list[tuple[RouteTier, float, float]] = []
+        for tier in candidates:
+            p_pass = self.predict_tier_success_probability(request, analysis, tier)
+            est_cost = self.TIER_ESTIMATED_COST[tier]
+            scored.append((tier, p_pass, est_cost))
+
+        # Select least-cost feasible tier clearing frozen validation threshold
+        passing = [row for row in scored if row[1] >= self.threshold]
+        if passing:
+            chosen_tier, chosen_prob, _ = min(
+                passing, key=lambda r: (r[2], -r[1], self.TIER_ORDER.index(r[0]))
+            )
+            rule_id = "OUTCOME_LEARNED_THRESHOLD"
+        else:
+            # Fallback to highest predicted probability among feasible tiers
+            chosen_tier, chosen_prob, _ = max(
+                scored, key=lambda r: (r[1], -r[2], -self.TIER_ORDER.index(r[0]))
+            )
+            rule_id = "OUTCOME_LEARNED_FALLBACK"
+
+        cache_eligible = (
+            request.privacy_class == PrivacyClass.PUBLIC
+            and not analysis.freshness_needed
+            and chosen_tier != RouteTier.DETERMINISTIC_A
+        )
+
+        decision = RoutingDecision(
+            selected_tier=chosen_tier,
+            eligible_tiers=candidates,
+            rule_id=rule_id,
+            confidence=round(chosen_prob, 4),
+            reason=(
+                f"Outcome-trained logistic model predicted P(pass)={chosen_prob:.2%} "
+                f"for {chosen_tier.value} (threshold={self.threshold:.2f})."
+            ),
+            time_sensitive=analysis.freshness_needed,
+            cache_eligible=cache_eligible,
+            template_id=analysis.template_id if chosen_tier == RouteTier.TEMPLATE_B else None,
+        )
+        self._log_decision_safely(request, decision)
+        return decision
+
+
+def train_and_evaluate_outcome_router(
+    eligible_rows: list[dict[str, Any]],
+    val_fraction: float = 0.25,
+    seed: int = 42,
+    thresholds: list[float] | None = None,
+) -> tuple[OutcomeTrainedLearnedRouter, dict[str, Any]]:
+    """Trains a regularized logistic regression on dev-split eligible prompt-tier rows.
+
+    Splits strictly by ``task_family_id`` (zero family overlap between train and val),
+    computes a historical tier-rate baseline, sweeps validation thresholds, freezes
+    the best threshold, and computes Brier score and reliability bins with sample counts.
+    """
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.metrics import brier_score_loss, roc_auc_score
+    from sklearn.pipeline import Pipeline
+    from sklearn.preprocessing import StandardScaler
+
+    if not eligible_rows:
+        raise ValueError("eligible_rows must be non-empty")
+
+    # Enforce strict dev-only training if split metadata is present
+    non_dev = [r for r in eligible_rows if r.get("split", "dev") != "dev"]
+    if non_dev:
+        raise ValueError(
+            f"Outcome router must be trained strictly on dev split; found {len(non_dev)} non-dev rows."
+        )
+
+    families = sorted({str(r["task_family_id"]) for r in eligible_rows})
+    if len(families) < 2:
+        raise ValueError("Need at least 2 distinct task_family_id values for family-grouped split.")
+
+    rng = random.Random(seed)
+    shuffled_families = list(families)
+    rng.shuffle(shuffled_families)
+    n_val_fam = max(1, int(round(len(shuffled_families) * val_fraction)))
+    n_val_fam = min(n_val_fam, len(shuffled_families) - 1)
+    val_families = set(shuffled_families[:n_val_fam])
+    train_families = set(shuffled_families[n_val_fam:])
+    assert train_families.isdisjoint(val_families)
+
+    train_rows = [r for r in eligible_rows if str(r["task_family_id"]) in train_families]
+    val_rows = [r for r in eligible_rows if str(r["task_family_id"]) in val_families]
+
+    helper = LearnedRouter()
+    analyzer = RequestAnalyzer()
+
+    def _featurize(rows: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
+        X_list: list[np.ndarray] = []
+        y_list: list[int] = []
+        for idx, row in enumerate(rows):
+            req = UserRequest(
+                request_id=f"outcome_{idx}",
+                prompt=str(row["prompt"]),
+                privacy_class=PrivacyClass(str(row.get("privacy_class", "public"))),
+            )
+            analysis = analyzer.analyze(req)
+            base = helper._extract_features(req, analysis)
+            tier = RouteTier(str(row["tier"]))
+            X_list.append(OutcomeTrainedLearnedRouter.build_tier_feature_vector(base, tier))
+            y_list.append(1 if row["passed"] else 0)
+        return np.vstack(X_list), np.array(y_list, dtype=np.int64)
+
+    X_train, y_train = _featurize(train_rows)
+    X_val, y_val = _featurize(val_rows)
+
+    # Historical tier-rate baseline on training families
+    tier_counts: dict[str, list[int]] = {}
+    for row in train_rows:
+        tier_counts.setdefault(str(row["tier"]), []).append(1 if row["passed"] else 0)
+    overall_train_rate = float(np.mean(y_train)) if len(y_train) else 0.5
+    tier_pass_rates = {
+        t: (sum(vals) / len(vals) if vals else overall_train_rate)
+        for t, vals in tier_counts.items()
+    }
+    baseline_val_probs = np.array(
+        [tier_pass_rates.get(str(r["tier"]), overall_train_rate) for r in val_rows],
+        dtype=np.float64,
+    )
+    baseline_brier = float(brier_score_loss(y_val, baseline_val_probs))
+
+    # Regularized logistic regression predicting P(pass | features, tier)
+    clf = Pipeline(
+        [
+            ("scaler", StandardScaler()),
+            ("logreg", LogisticRegression(C=1.0, max_iter=1000, random_state=seed)),
+        ]
+    )
+    clf.fit(X_train, y_train)
+    val_probs = clf.predict_proba(X_val)[:, 1]
+    model_brier = float(brier_score_loss(y_val, val_probs))
+    val_auc = float(roc_auc_score(y_val, val_probs)) if len(set(y_val)) > 1 else None
+
+    # Sweep thresholds on validation families (grouped by item_id)
+    val_by_item: dict[str, list[tuple[dict[str, Any], float]]] = {}
+    for row, p in zip(val_rows, val_probs, strict=True):
+        val_by_item.setdefault(str(row["item_id"]), []).append((row, float(p)))
+
+    cand_thresholds = thresholds or [round(0.45 + 0.05 * i, 2) for i in range(10)]
+    threshold_curve: list[dict[str, Any]] = []
+    best_thresh = 0.70
+    best_score = -1.0
+
+    for thresh in cand_thresholds:
+        pass_count = 0
+        total_cost = 0.0
+        for item_rows in val_by_item.values():
+            passing = [x for x in item_rows if x[1] >= thresh]
+            if passing:
+                chosen_row, _ = min(passing, key=lambda x: (float(x[0]["cost_usd"]), -x[1]))
+            else:
+                chosen_row, _ = max(item_rows, key=lambda x: (x[1], -float(x[0]["cost_usd"])))
+            if chosen_row["passed"]:
+                pass_count += 1
+            total_cost += float(chosen_row["cost_usd"])
+        n_items = len(val_by_item)
+        pass_rate = pass_count / n_items if n_items else 0.0
+        avg_cost = total_cost / n_items if n_items else 0.0
+        # Utility: reward pass rate, penalize normalized cost slightly
+        utility = pass_rate - (avg_cost * 25.0)
+        threshold_curve.append(
+            {
+                "threshold": thresh,
+                "val_pass_rate": round(pass_rate, 4),
+                "val_avg_cost_usd": round(avg_cost, 6),
+                "n_val_items": n_items,
+            }
+        )
+        if utility > best_score:
+            best_score = utility
+            best_thresh = thresh
+
+    # Reliability diagram bins (5 uniform bins [0,0.2), ..., [0.8,1.0])
+    bin_edges = [0.0, 0.2, 0.4, 0.6, 0.8, 1.0001]
+    reliability_bins: list[dict[str, Any]] = []
+    ece = 0.0
+    for b_idx in range(len(bin_edges) - 1):
+        lo, hi = bin_edges[b_idx], bin_edges[b_idx + 1]
+        in_bin = [
+            (float(p), int(y)) for p, y in zip(val_probs, y_val, strict=True) if lo <= float(p) < hi
+        ]
+        if in_bin:
+            mean_pred = sum(x[0] for x in in_bin) / len(in_bin)
+            mean_obs = sum(x[1] for x in in_bin) / len(in_bin)
+            ece += (len(in_bin) / len(y_val)) * abs(mean_obs - mean_pred)
+            reliability_bins.append(
+                {
+                    "bin_range": f"[{lo:.1f}, {min(hi, 1.0):.1f}]",
+                    "sample_count": len(in_bin),
+                    "mean_predicted_prob": round(mean_pred, 4),
+                    "empirical_pass_rate": round(mean_obs, 4),
+                }
+            )
+        else:
+            reliability_bins.append(
+                {
+                    "bin_range": f"[{lo:.1f}, {min(hi, 1.0):.1f}]",
+                    "sample_count": 0,
+                    "mean_predicted_prob": None,
+                    "empirical_pass_rate": None,
+                }
+            )
+
+    trained_router = OutcomeTrainedLearnedRouter(
+        model=clf,
+        threshold=best_thresh,
+        tier_pass_rates=tier_pass_rates,
+    )
+    report = {
+        "status": "outcome_trained_dev_split",
+        "train_families_count": len(train_families),
+        "val_families_count": len(val_families),
+        "family_overlap_count": len(train_families & val_families),
+        "train_rows_count": len(train_rows),
+        "val_rows_count": len(val_rows),
+        "frozen_threshold": best_thresh,
+        "historical_tier_rate_baseline": {
+            "tier_pass_rates": {k: round(v, 4) for k, v in tier_pass_rates.items()},
+            "val_brier_score": round(baseline_brier, 4),
+        },
+        "logistic_regression": {
+            "val_brier_score": round(model_brier, 4),
+            "val_roc_auc": round(val_auc, 4) if val_auc is not None else None,
+            "val_ece": round(ece, 4),
+        },
+        "threshold_curve": threshold_curve,
+        "reliability_bins": reliability_bins,
+    }
+    return trained_router, report
+
+
+def generate_learned_router_calibration_plot(
+    report: dict[str, Any],
+    output_path: str | Path = "docs/img/learned_router_calibration.png",
+) -> Path:
+    """Plots validation threshold curve and reliability diagram with per-bin sample counts."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.8), dpi=200)
+
+    # Panel 1: Threshold sweep (pass rate vs cost on validation families)
+    curve = report["threshold_curve"]
+    xs = [pt["threshold"] for pt in curve]
+    pass_ys = [pt["val_pass_rate"] * 100.0 for pt in curve]
+    cost_ys = [pt["val_avg_cost_usd"] * 1000.0 for pt in curve]  # milli-USD
+
+    ax1_twin = ax1.twinx()
+    l1 = ax1.plot(xs, pass_ys, marker="o", color="#1f77b4", label="Val Pass Rate (%)")
+    l2 = ax1_twin.plot(
+        xs, cost_ys, marker="s", linestyle="--", color="#d62728", label="Avg Cost (mUSD/req)"
+    )
+    frozen = report["frozen_threshold"]
+    ax1.axvline(frozen, color="#2ca02c", linestyle=":", linewidth=2, label=f"Frozen ({frozen:.2f})")
+    ax1.set_title("Validation Threshold Sweep (Family-Split)", fontweight="bold")
+    ax1.set_xlabel("Predicted P(pass) Threshold")
+    ax1.set_ylabel("Validation Pass Rate (%)", color="#1f77b4")
+    ax1_twin.set_ylabel("Mean Cost per Request (mUSD)", color="#d62728")
+    ax1.grid(True, linestyle=":", alpha=0.5)
+    lines = l1 + l2
+    labels = [line.get_label() for line in lines] + [f"Frozen ({frozen:.2f})"]
+    ax1.legend(lines + [ax1.lines[-1]], labels, loc="lower left", fontsize=8)
+
+    # Panel 2: Reliability diagram with sample counts
+    bins = [b for b in report["reliability_bins"] if b["sample_count"] > 0]
+    pred_x = [b["mean_predicted_prob"] for b in bins]
+    obs_y = [b["empirical_pass_rate"] for b in bins]
+    counts = [b["sample_count"] for b in bins]
+
+    ax2.plot([0, 1], [0, 1], linestyle="--", color="#7f8c8d", label="Perfect Calibration")
+    ax2.plot(pred_x, obs_y, marker="o", color="#8e44ad", linewidth=2, label="LogReg (Dev Val)")
+    for px, oy, cnt in zip(pred_x, obs_y, counts, strict=True):
+        ax2.annotate(
+            f"n={cnt}", (px, oy), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=8
+        )
+    brier = report["logistic_regression"]["val_brier_score"]
+    base_brier = report["historical_tier_rate_baseline"]["val_brier_score"]
+    ax2.set_title(
+        f"Reliability Diagram (Brier={brier:.3f} vs Tier-Rate={base_brier:.3f})",
+        fontweight="bold",
+    )
+    ax2.set_xlabel("Mean Predicted P(pass)")
+    ax2.set_ylabel("Empirical Pass Rate")
+    ax2.set_xlim(0.0, 1.02)
+    ax2.set_ylim(0.0, 1.08)
+    ax2.grid(True, linestyle=":", alpha=0.5)
+    ax2.legend(loc="lower right", fontsize=8)
+
+    plt.tight_layout()
+    from pathlib import Path
+
+    out = Path(output_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out, bbox_inches="tight")
+    plt.close(fig)
+    return out

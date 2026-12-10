@@ -176,3 +176,72 @@ def test_respond_budget_cap_exceeded(tmp_path):
     response = client.post("/v1/respond", json=payload)
     assert response.status_code == 402
     assert response.json()["code"] == "BUDGET_EXCEEDED"
+
+
+@pytest.mark.asyncio
+async def test_api_runs_same_policy_as_benchmark_system_c_sync_and_async(tmp_path):
+    """Default API app must run the identical System_C policy as ExperimentHarness (sync & async)."""
+    from inferpath.evaluation.harness import ExperimentHarness
+    from inferpath.models.domain import TaskParameters, UserRequest
+    from inferpath.models.enums import PrivacyClass
+
+    harness = ExperimentHarness(adapter_mode="simulated", output_base_dir=tmp_path / "harness")
+    bench_pipeline = harness._create_pipeline_for_system(
+        "System_C", cache_db_path=str(tmp_path / "bench.db")
+    )
+
+    # Default API app (no pipeline injected) must default to system_c strategy
+    api_app = create_app(deployment_mode="local-demo")
+    api_client = TestClient(api_app)
+
+    req_payload = {
+        "request_id": "parity_req_1",
+        "prompt": "Summarize why exact caching helps repetitive prompts",
+        "privacy_class": "public",
+        "minimum_quality": 0.70,
+        "maximum_cost_usd": 0.05,
+        "maximum_latency_ms": 500.0,
+    }
+    domain_req = UserRequest(
+        request_id="parity_req_1",
+        prompt=req_payload["prompt"],
+        privacy_class=PrivacyClass.PUBLIC,
+        task_parameters=TaskParameters(
+            minimum_quality=0.70,
+            maximum_cost_usd=0.05,
+            maximum_latency_ms=500.0,
+        ),
+    )
+
+    # 1. Synchronous benchmark execution
+    bench_sync = bench_pipeline.execute(domain_req)
+    # 2. Asynchronous benchmark execution
+    bench_async = await bench_pipeline.execute_async(
+        domain_req.model_copy(update={"request_id": "parity_req_1_async"})
+    )
+    # 3. API execution (calls execute_async internally)
+    api_resp = api_client.post("/v1/respond", json=req_payload)
+    assert api_resp.status_code == 200
+    api_data = api_resp.json()
+
+    bench_sync_sel = next(s for s in bench_sync.route_trace if s.get("step") == "route_selection")
+    bench_async_sel = next(s for s in bench_async.route_trace if s.get("step") == "route_selection")
+    api_sel = next(s for s in api_data["route_trace"] if s.get("step") == "route_selection")
+
+    assert (
+        api_sel["strategy"]
+        == bench_sync_sel["strategy"]
+        == bench_async_sel["strategy"]
+        == "system_c"
+    )
+    assert (
+        api_sel["selected_tier"]
+        == bench_sync_sel["selected_tier"]
+        == bench_async_sel["selected_tier"]
+    )
+    assert (
+        api_data["constraints_satisfied"]
+        == bench_sync.constraints_satisfied
+        == bench_async.constraints_satisfied
+    )
+    assert api_data["route"] == bench_sync.final_tier.value == bench_async.final_tier.value

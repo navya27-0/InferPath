@@ -22,7 +22,7 @@ from inferpath.models.enums import PrivacyClass, ProvenanceLabel, RouteTier
 from inferpath.models.registry import ModelRegistry
 from inferpath.models.telemetry import ProvenanceValue
 from inferpath.pipeline_stages import CostAccumulator, FallbackCoordinator, ResultFinalizer
-from inferpath.router import BaseRouter, RuleBasedRouter
+from inferpath.router import BaseRouter, RuleBasedRouter, build_router_for_strategy
 from inferpath.router.analyzer import contains_sensitive_patterns
 from inferpath.router.formulation import DEFAULT_TIER_PRIORS, ConstrainedOptimizationPolicy
 from inferpath.router.strategies import ConstraintsUnsatisfiableError
@@ -72,6 +72,7 @@ class RequestPipeline:
         allow_mock_fallback: bool | None = None,
         adapter_factory: type[AdapterFactory] | AdapterFactory | None = None,
         model_registry: ModelRegistry | None = None,
+        routing_strategy: str | None = None,
     ):
         self.settings = settings or load_settings()
         self.pricing_table = pricing_table or load_pricing_table()
@@ -98,11 +99,18 @@ class RequestPipeline:
         self.constrained_policy = ConstrainedOptimizationPolicy(priors=DEFAULT_TIER_PRIORS)
         self.privacy_enforcer = PrivacyPolicyEnforcer()
         self.logger = logger or ExperimentLogger()
-        self.router = router or RuleBasedRouter(
-            routing_settings=self.settings.routing,
-            privacy_enforcer=self.privacy_enforcer,
-            logger=self.logger,
-        )
+        if router is not None:
+            self.router = router
+            self.routing_strategy_name = routing_strategy or type(router).__name__
+        else:
+            strategy_key = routing_strategy or self.settings.routing.strategy
+            self.routing_strategy_name, self.router = build_router_for_strategy(
+                strategy=strategy_key,
+                routing_settings=self.settings.routing,
+                pricing_table=self.pricing_table,
+                privacy_enforcer=self.privacy_enforcer,
+                logger=self.logger,
+            )
         self.cache = cache or ExactCache(db_path=self.settings.database_path)
         self.eligibility_policy = CacheEligibilityPolicy()
         self.validator = validator or create_default_validator()
@@ -210,6 +218,8 @@ class RequestPipeline:
         route_trace.append(
             {
                 "step": "route_selection",
+                "strategy": self.routing_strategy_name,
+                "selected_tier": decision.selected_tier.value,
                 "tier": decision.selected_tier.value,
                 "rule_id": decision.rule_id,
                 "reason": decision.reason,
@@ -295,7 +305,10 @@ class RequestPipeline:
 
         if decision.selected_tier in (RouteTier.SMALL_MODEL_C, RouteTier.LARGE_MODEL_D):
             feasible = self.constrained_policy.determine_feasible_set(request)
-            if not feasible:
+            feasible_models = [
+                t for t in feasible if t in (RouteTier.SMALL_MODEL_C, RouteTier.LARGE_MODEL_D)
+            ]
+            if not feasible_models:
                 unsatisfied = self.constrained_policy.diagnose_unsatisfied_constraints(request)
                 b_str = f"${b_max:.6f}" if b_max is not None else "None"
                 l_str = f"{l_max:.1f}ms" if l_max is not None else "None"
@@ -318,6 +331,58 @@ class RequestPipeline:
                     unsatisfied_constraints=unsatisfied,
                     eligible_tiers=[],
                 )
+
+            if decision.selected_tier not in feasible_models:
+                prev_tier = decision.selected_tier
+                if getattr(self.router, "permits_constraint_reselection", True):
+                    # Choose the lowest-cost feasible model tier
+                    reselected = (
+                        RouteTier.SMALL_MODEL_C
+                        if RouteTier.SMALL_MODEL_C in feasible_models
+                        else feasible_models[0]
+                    )
+                    reselection_reason = (
+                        f"Initial tier {prev_tier.value} is outside feasible model set "
+                        f"{[t.value for t in feasible_models]}; reselected {reselected.value} to satisfy constraints."
+                    )
+                    decision = decision.model_copy(
+                        update={
+                            "selected_tier": reselected,
+                            "eligible_tiers": feasible_models,
+                            "rule_id": f"{decision.rule_id}_RESELECTED",
+                            "reason": f"{decision.reason} | {reselection_reason}",
+                        }
+                    )
+                    route_trace.append(
+                        {
+                            "step": "constraint_reselection",
+                            "strategy": self.routing_strategy_name,
+                            "initial_tier": prev_tier.value,
+                            "selected_tier": reselected.value,
+                            "feasible_tiers": [t.value for t in feasible_models],
+                            "reason": reselection_reason,
+                        }
+                    )
+                else:
+                    unsatisfied = self.constrained_policy.diagnose_unsatisfied_constraints(request)
+                    reason = (
+                        f"Constraints unsatisfiable: fixed strategy '{self.routing_strategy_name}' "
+                        f"requires {prev_tier.value}, which is not in feasible set {[t.value for t in feasible_models]}."
+                    )
+                    route_trace.append(
+                        {
+                            "step": "constraint_check",
+                            "status": "unsatisfiable",
+                            "eligible_tiers": [t.value for t in feasible_models],
+                            "unsatisfied_constraints": unsatisfied,
+                            "reason": reason,
+                        }
+                    )
+                    raise ConstraintsUnsatisfiableError(
+                        message=reason,
+                        unsatisfied_constraints=unsatisfied,
+                        eligible_tiers=feasible_models,
+                    )
 
         return decision
 

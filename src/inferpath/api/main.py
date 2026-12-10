@@ -133,6 +133,7 @@ def create_app(
     deployment_profile: DeploymentProfileConfig | str | None = None,
     trusted_proxies: set[str] | None = None,
     adapter_factory: type[AdapterFactory] | AdapterFactory | None = None,
+    routing_strategy: str | None = None,
 ) -> FastAPI:
     """Application factory supporting pipeline, rate limiting, and auth injection."""
     app = FastAPI(
@@ -165,6 +166,7 @@ def create_app(
             adapter_mode=active_profile.adapter_mode,
             allow_mock_fallback=active_profile.allow_mock_fallback,
             adapter_factory=adapter_factory,
+            routing_strategy=routing_strategy or "system_c",
         )
 
     # Store profile on app state for operational inspection

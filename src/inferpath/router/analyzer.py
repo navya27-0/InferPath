@@ -250,8 +250,8 @@ class RequestAnalyzer:
                 rationale="Matches deterministic JSON/schema validation intent.",
             )
 
-        # 6. Check Template Intent (Tier B)
-        template_id = self._match_template_intent(prompt)
+        # 6. Check Template Intent (Tier B — English templates only)
+        template_id = self._match_template_intent(prompt) if lang == "en" else None
         if template_id:
             extracted_fields = extract_template_fields_from_prompt(
                 template_id, prompt, request.metadata

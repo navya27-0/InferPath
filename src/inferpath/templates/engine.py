@@ -308,7 +308,10 @@ def extract_template_fields_from_prompt(
                 fields["leave_type"] = "personal leave"
 
     elif template_id == "formal_email":
-        recip_match = re.search(r"(?:to|recipient:?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)", prompt)
+        recip_match = re.search(
+            r"(?:to|recipient:?)\s+(?:(?:client|customer|vendor|partner)\s+)?([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)",
+            prompt,
+        )
         if recip_match:
             fields.setdefault("recipient_name", recip_match.group(1).strip())
         sender_match = re.search(r"(?:from|sender:?)\s+([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)", prompt)

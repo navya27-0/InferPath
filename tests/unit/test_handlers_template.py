@@ -129,3 +129,26 @@ class TestTemplateHandlers:
         # In sandboxed environment with autoescaping, literal text is safely rendered and never evaluated as code
         assert output.needs_clarification is False
         assert "__subclasses__" in output.output_text
+
+    def test_extract_recipient_with_client_descriptor(self):
+        from inferpath.templates.engine import extract_template_fields_from_prompt
+
+        fields = extract_template_fields_from_prompt(
+            "formal_email",
+            "Write a formal email to client Acme Corp about Q3 invoice delay from Finance Team.",
+        )
+        assert fields.get("recipient_name") == "Acme Corp"
+
+    def test_leave_application_includes_employee_before_dates(self):
+        engine = TemplateEngine()
+        fields = {
+            "employee_name": "John Doe",
+            "leave_type": "personal",
+            "start_date": "2026-11-01",
+            "end_date": "2026-11-05",
+            "reason": "family emergency",
+        }
+        output = engine.execute_handler("leave_application", fields)
+        assert output.needs_clarification is False
+        assert "Employee: John Doe" in output.output_text
+        assert output.output_text.index("John Doe") < output.output_text.index("2026-11-01")

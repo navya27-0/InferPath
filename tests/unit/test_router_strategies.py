@@ -250,3 +250,69 @@ def test_oracle_router(pricing_table):
     )
     dec_conf = router.route(req_conf)
     assert dec_conf.rule_id == "R01"
+
+
+def test_outcome_trained_learned_router_family_split_and_threshold(pricing_table):
+    """Verify dev-only outcome training splits strictly by task_family_id and marks untried tiers None."""
+    from inferpath.evaluation.dataset import DatasetItem
+    from inferpath.evaluation.oracle import build_outcome_training_rows
+    from inferpath.router import OutcomeTrainedLearnedRouter, train_and_evaluate_outcome_router
+
+    items = [
+        DatasetItem(
+            item_id="dev_arith_1",
+            task_family_id="fam_arith",
+            task_category="arithmetic_and_unit_conversion",
+            tier="easy",
+            split="dev",
+            prompt="Calculate 12 * 15",
+            checker_type="exact",
+            checker_config={"reference": "180"},
+        ),
+        DatasetItem(
+            item_id="dev_summ_1",
+            task_family_id="fam_summ",
+            task_category="summarization",
+            tier="moderate",
+            split="dev",
+            prompt="Summarize why caching reduces latency in distributed systems.",
+            checker_type="rubric",
+            checker_config={"required_keywords": ["caching", "latency"]},
+        ),
+        DatasetItem(
+            item_id="dev_reason_1",
+            task_family_id="fam_reason",
+            task_category="multi_step_reasoning",
+            tier="difficult",
+            split="dev",
+            prompt="Analyze step-by-step proofs of amortized complexity for dynamic arrays.",
+            checker_type="rubric",
+            checker_config={"required_keywords": ["amortized"]},
+        ),
+    ]
+    eligible_rows, full_grid = build_outcome_training_rows(items, q_min=0.70)
+    # Every item has 4 rows in full_grid; untried tiers (e.g. template_b on arithmetic) must be None
+    assert len(full_grid) == len(items) * 4
+    untried = [r for r in full_grid if not r["is_eligible"]]
+    assert untried
+    for row in untried:
+        assert row["passed"] is None
+        assert row["cost_usd"] is None
+        assert row["latency_ms"] is None
+
+    router, report = train_and_evaluate_outcome_router(eligible_rows, val_fraction=0.33, seed=42)
+    assert isinstance(router, OutcomeTrainedLearnedRouter)
+    assert report["family_overlap_count"] == 0
+    assert "historical_tier_rate_baseline" in report
+    assert "logistic_regression" in report
+    assert "reliability_bins" in report
+
+    # Inference selects least-cost feasible tier clearing threshold
+    req = UserRequest(request_id="req_out_1", prompt="Calculate 8 * 7")
+    dec = router.route(req)
+    assert dec.selected_tier in (
+        RouteTier.DETERMINISTIC_A,
+        RouteTier.SMALL_MODEL_C,
+        RouteTier.LARGE_MODEL_D,
+    )
+    assert dec.rule_id in ("OUTCOME_LEARNED_THRESHOLD", "OUTCOME_LEARNED_FALLBACK")
