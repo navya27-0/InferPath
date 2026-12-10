@@ -19,6 +19,7 @@ from inferpath.security.secret_manager import GLOBAL_SECRET_MANAGER
 from inferpath.telemetry.database import DatabaseManager
 
 _original_socket_connect = socket.socket.connect
+_original_getaddrinfo = socket.getaddrinfo
 
 
 @pytest.fixture(autouse=True)
@@ -52,6 +53,29 @@ def enforce_test_network_isolation(request: pytest.FixtureRequest, monkeypatch: 
             "Tests must execute offline using local deterministic logic or mock adapters."
         )
 
+    def blocked_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        host_str = "" if host is None else str(host)
+        if host_str in ("127.0.0.1", "localhost", "::1", "0.0.0.0", "") or host_str.startswith(
+            "127."
+        ):
+            return _original_getaddrinfo(host, port, family, type, proto, flags)
+
+        try:
+            port_int = int(port) if port is not None else 443
+        except (TypeError, ValueError):
+            port_int = 443
+
+        return [
+            (
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+                socket.IPPROTO_TCP,
+                "",
+                ("203.0.113.10", port_int),
+            )
+        ]
+
+    monkeypatch.setattr(socket, "getaddrinfo", blocked_getaddrinfo)
     monkeypatch.setattr(socket.socket, "connect", blocked_connect)
 
 

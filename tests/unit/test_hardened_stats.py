@@ -15,6 +15,7 @@ from inferpath.evaluation.human_review import (
 from inferpath.evaluation.stats import (
     compute_clustered_bootstrap_ci,
     compute_hedges_g,
+    compute_paired_quality_difference_ci,
 )
 
 
@@ -149,3 +150,39 @@ def test_synthetic_cohens_kappa_calculation():
     r4 = [2, 2, 2, 2, 2]
     k = compute_weighted_cohen_kappa(r3, r4)
     assert k <= 0.0
+
+
+def test_paired_quality_difference_ci_pairs_by_item_id_and_clusters_by_family():
+    """Paired CI must join strictly on item_id (ignoring row order) and resample task families."""
+    logs_a = [
+        {"item_id": "i1", "task_family_id": "fam_a", "meets_q_min": True},
+        {"item_id": "i2", "task_family_id": "fam_a", "meets_q_min": True},
+        {"item_id": "i3", "task_family_id": "fam_b", "meets_q_min": False},
+        {"item_id": "i4", "task_family_id": "fam_b", "meets_q_min": False},
+    ]
+    # Reversed order: row position pairing would give diff != 0, item_id pairing gives exact 0
+    logs_c = list(reversed(logs_a))
+
+    ci_same = compute_paired_quality_difference_ci(logs_a, logs_c, n_resamples=200, seed=42)
+    assert ci_same["mean_diff"] == 0.0
+    assert ci_same["ci_lower"] == 0.0
+    assert ci_same["ci_upper"] == 0.0
+    assert ci_same["n_samples"] == 4
+    assert ci_same["n_clusters"] == 2
+    assert ci_same["estimator"] == "clustered_task_family_paired_bootstrap"
+
+    # Family-level difference: fam_a = 0.0 diff, fam_b = -0.5 diff -> mean -0.25
+    logs_c_diff = [
+        {"item_id": "i4", "task_family_id": "fam_b", "meets_q_min": False},
+        {"item_id": "i3", "task_family_id": "fam_b", "meets_q_min": False},
+        {
+            "item_id": "i2",
+            "task_family_id": "fam_a",
+            "meets_q_min": False,
+        },  # C fails where A passed
+        {"item_id": "i1", "task_family_id": "fam_a", "meets_q_min": True},
+    ]
+    ci_diff = compute_paired_quality_difference_ci(logs_a, logs_c_diff, n_resamples=300, seed=42)
+    assert ci_diff["mean_diff"] == pytest.approx(-0.25)
+    assert ci_diff["n_clusters"] == 2
+    assert ci_diff["ci_lower"] <= ci_diff["mean_diff"] <= ci_diff["ci_upper"]

@@ -325,6 +325,16 @@ class RequestPipeline:
         self, request: UserRequest, decision: RoutingDecision, route_trace: list[dict[str, Any]]
     ) -> tuple[str, bool]:
         """Step 5: Builds canonical cache key and evaluates eligibility policy."""
+        if not self.settings.routing.enable_cache:
+            route_trace.append(
+                {
+                    "step": "cache_eligibility",
+                    "is_eligible": False,
+                    "reason": "Caching disabled via settings.routing.enable_cache=False.",
+                }
+            )
+            return "", False
+
         handler_version = self._get_handler_version(decision)
         template_version = "1.0.0" if decision.selected_tier == RouteTier.TEMPLATE_B else None
         cache_key = CanonicalKeyBuilder.build_key(
@@ -374,6 +384,16 @@ class RequestPipeline:
         route_trace: list[dict[str, Any]],
     ) -> None:
         """Step 10: Writes validated eligible outputs to the exact cache synchronously."""
+        if not self.settings.routing.enable_cache:
+            route_trace.append(
+                {
+                    "step": "cache_write",
+                    "status": "bypassed",
+                    "reason": "Caching disabled via settings.routing.enable_cache=False.",
+                }
+            )
+            return
+
         store_elig = self.eligibility_policy.check_storage_eligibility(
             request=request, route=current_tier, output=output, validation_result=val_result
         )
@@ -409,6 +429,16 @@ class RequestPipeline:
         route_trace: list[dict[str, Any]],
     ) -> None:
         """Step 10: Writes validated eligible outputs to the exact cache asynchronously."""
+        if not self.settings.routing.enable_cache:
+            route_trace.append(
+                {
+                    "step": "cache_write",
+                    "status": "bypassed",
+                    "reason": "Caching disabled via settings.routing.enable_cache=False.",
+                }
+            )
+            return
+
         store_elig = self.eligibility_policy.check_storage_eligibility(
             request=request, route=current_tier, output=output, validation_result=val_result
         )

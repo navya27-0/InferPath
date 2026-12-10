@@ -19,34 +19,30 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
         with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
           python-version: "3.11"
-          cache: "pip"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+      - name: Install dependencies from lockfile
+        run: uv sync --frozen --extra dev
 
       - name: Check Ruff formatting
-        run: |
-          ruff format --check .
+        run: uv run --no-sync ruff format --check .
 
       - name: Check Ruff lint rules
-        run: |
-          ruff check .
+        run: uv run --no-sync ruff check .
 
       - name: Run hermetic offline test suite
         run: |
           # Deliberately ensure no API key is provided so network tests are blocked
           unset OPENROUTER_API_KEY
-          pytest -v -m "not live"
+          uv run --no-sync pytest -v -m "not live"
 
       - name: Verify README results synchronization
-        run: |
-          python scripts/update_readme_results.py --check
+        run: uv run --no-sync python scripts/update_readme_results.py --check
 
       - name: Validate Docker Compose configurations
         run: |

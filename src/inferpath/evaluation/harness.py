@@ -113,9 +113,11 @@ class ExperimentHarness:
         judge: LLMJudge | None = None,
         budget_tracker: RunBudgetTracker | None = None,
         include_raw_prompts: bool = False,
+        disable_cache: bool = False,
     ):
         self.adapter_mode = adapter_mode
         self.q_min = q_min
+        self.disable_cache = disable_cache
         self.judge = judge or MockJudge()
         self.is_real_judge = judge is not None and not isinstance(judge, MockJudge)
         self.budget_tracker = budget_tracker
@@ -307,6 +309,9 @@ class ExperimentHarness:
         else:
             raise ValueError(f"Unknown system or ablation identifier: {system_id}")
 
+        if self.disable_cache:
+            settings.routing.enable_cache = False
+
         pipe = RequestPipeline(
             settings=settings,
             pricing_table=pricing,
@@ -485,7 +490,8 @@ class ExperimentHarness:
                     # Check cache first using canonical key and eligibility mechanisms
                     is_cache_eligible, _ = pipeline.eligibility_policy.is_eligible(req, decision)
                     can_cache = (
-                        is_cache_eligible
+                        pipeline.settings.routing.enable_cache
+                        and is_cache_eligible
                         and item.cache_eligibility
                         and pipeline.privacy_enforcer.is_cache_permitted(req)
                     )

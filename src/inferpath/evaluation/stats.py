@@ -451,37 +451,89 @@ def compute_per_task_family_breakdown(
 
 
 def compute_paired_quality_difference_ci(
-    passes_a: Sequence[float],
-    passes_c: Sequence[float],
+    passes_a: Sequence[float] | Sequence[dict[str, Any]],
+    passes_c: Sequence[float] | Sequence[dict[str, Any]],
     n_resamples: int = 1000,
     confidence_level: float = 0.95,
     seed: int = 42,
+    item_ids_a: Sequence[str] | None = None,
+    item_ids_c: Sequence[str] | None = None,
+    family_by_item: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Computes paired bootstrap confidence interval for quality pass rate difference (System C - System A)."""
-    if len(passes_a) != len(passes_c) or len(passes_a) == 0:
-        return {"mean_diff": 0.0, "ci_lower": 0.0, "ci_upper": 0.0, "n_samples": 0}
+    """Computes paired clustered-bootstrap CI for pass rate difference (C - A).
 
-    diffs = [float(c) - float(a) for a, c in zip(passes_a, passes_c, strict=True)]
-    mean_diff = sum(diffs) / len(diffs)
+    Pairs observations by `item_id` (not row position) and resamples by
+    `task_family_id` cluster when log dicts or prompt/family metadata are passed.
+    """
+    if not passes_a or not passes_c:
+        return {
+            "mean_diff": 0.0,
+            "ci_lower": 0.0,
+            "ci_upper": 0.0,
+            "confidence_level": confidence_level,
+            "n_samples": 0,
+            "n_clusters": 0,
+            "estimator": "clustered_task_family_paired_bootstrap",
+        }
 
-    rng = random.Random(seed)
-    n = len(diffs)
-    boot_means = []
-    for _ in range(n_resamples):
-        sample = rng.choices(diffs, k=n)
-        boot_means.append(sum(sample) / n)
+    def _extract_by_item(
+        seq: Sequence[float] | Sequence[dict[str, Any]],
+        ids: Sequence[str] | None,
+    ) -> tuple[dict[str, float], dict[str, str]]:
+        vals: dict[str, float] = {}
+        fams: dict[str, str] = {}
+        if isinstance(seq[0], dict):
+            for entry in seq:
+                assert isinstance(entry, dict)
+                iid = str(entry["item_id"])
+                passed = 1.0 if entry.get("meets_q_min", False) else 0.0
+                vals[iid] = passed
+                fam = entry.get("task_family_id") or entry.get("task_category") or iid
+                fams[iid] = str(fam)
+        else:
+            id_seq = ids if ids is not None else [str(i) for i in range(len(seq))]
+            for iid, v in zip(id_seq, seq, strict=True):
+                vals[str(iid)] = float(v)
+                if family_by_item and str(iid) in family_by_item:
+                    fams[str(iid)] = str(family_by_item[str(iid)])
+                else:
+                    fams[str(iid)] = str(iid)
+        return vals, fams
 
-    boot_means.sort()
-    alpha = (1.0 - confidence_level) / 2.0
-    idx_lower = max(0, min(int(math.floor(alpha * n_resamples)), n_resamples - 1))
-    idx_upper = max(0, min(int(math.ceil((1.0 - alpha) * n_resamples)) - 1, n_resamples - 1))
+    map_a, fams_a = _extract_by_item(passes_a, item_ids_a)
+    map_c, fams_c = _extract_by_item(passes_c, item_ids_c)
 
+    shared_ids = sorted(set(map_a).intersection(map_c))
+    if not shared_ids:
+        return {
+            "mean_diff": 0.0,
+            "ci_lower": 0.0,
+            "ci_upper": 0.0,
+            "confidence_level": confidence_level,
+            "n_samples": 0,
+            "n_clusters": 0,
+            "estimator": "clustered_task_family_paired_bootstrap",
+        }
+
+    diffs_by_family: dict[str, list[float]] = {}
+    for iid in shared_ids:
+        fam = (family_by_item or {}).get(iid) or fams_c.get(iid) or fams_a.get(iid) or iid
+        diffs_by_family.setdefault(fam, []).append(map_c[iid] - map_a[iid])
+
+    ci = compute_clustered_bootstrap_ci(
+        diffs_by_family,
+        n_resamples=n_resamples,
+        confidence_level=confidence_level,
+        seed=seed,
+    )
     return {
-        "mean_diff": round(mean_diff, 4),
-        "ci_lower": round(boot_means[idx_lower], 4),
-        "ci_upper": round(boot_means[idx_upper], 4),
-        "confidence_level": confidence_level,
-        "n_samples": n,
+        "mean_diff": ci.mean,
+        "ci_lower": ci.ci_lower,
+        "ci_upper": ci.ci_upper,
+        "confidence_level": ci.confidence_level,
+        "n_samples": len(shared_ids),
+        "n_clusters": len(diffs_by_family),
+        "estimator": "clustered_task_family_paired_bootstrap",
     }
 
 

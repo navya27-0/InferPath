@@ -31,14 +31,17 @@ import numpy as np
 from dotenv import load_dotenv
 
 from inferpath.config.settings import load_settings
-from inferpath.evaluation.dataset import load_pilot_dataset
+from inferpath.evaluation.dataset import DatasetItem, PilotDataset, load_pilot_dataset
 from inferpath.evaluation.harness import ExperimentHarness
+from inferpath.evaluation.stats import compute_paired_quality_difference_ci
+from inferpath.models.enums import PrivacyClass
 from inferpath.security.budget import RunBudgetTracker
 
 load_dotenv()
 
 OUTPUT_REAL_DIR = Path("data/results/real")
 OUTPUT_FIXTURE_DIR = Path("data/results/fixtures")
+DEFAULT_HELDOUT_SUBSET_PATH = Path("data/heldout_real_subset.json")
 
 
 def get_current_git_metadata() -> tuple[str, bool]:
@@ -311,10 +314,120 @@ def generate_fixture_artifacts(
     return 0
 
 
+def select_heldout_items(
+    dataset: PilotDataset,
+    split: str = "test",
+    sample_size: int = 64,
+    subset_path: Path | None = DEFAULT_HELDOUT_SUBSET_PATH,
+    public_only: bool = True,
+) -> list[DatasetItem]:
+    """Selects unseen prompts balanced across task categories and families."""
+    if subset_path is not None and subset_path.exists() and split == "test" and public_only:
+        manifest = json.loads(subset_path.read_text(encoding="utf-8"))
+        id_order = manifest.get("item_ids", [])
+        by_id = {
+            item.item_id: item
+            for item in dataset.get_split("test")
+            if item.privacy_class == PrivacyClass.PUBLIC
+        }
+        selected = [by_id[iid] for iid in id_order if iid in by_id]
+        if sample_size >= len(selected) or sample_size <= 0:
+            return selected
+
+    pool = [
+        item
+        for item in dataset.get_split(split)
+        if not public_only or item.privacy_class == PrivacyClass.PUBLIC
+    ]
+    pool.sort(key=lambda x: x.item_id)
+
+    # Stratified round-robin selection across categories and task families
+    by_cat: dict[str, dict[str, list[DatasetItem]]] = {}
+    for item in pool:
+        by_cat.setdefault(item.task_category, {}).setdefault(item.task_family_id, []).append(item)
+
+    selected_items: list[DatasetItem] = []
+    cats = sorted(by_cat)
+    cat_fams = {c: sorted(by_cat[c]) for c in cats}
+    fam_turn = {c: 0 for c in cats}
+
+    while len(selected_items) < sample_size:
+        made_progress = False
+        for c in cats:
+            if len(selected_items) >= sample_size:
+                break
+            fams = cat_fams[c]
+            for _ in range(len(fams)):
+                fam = fams[fam_turn[c] % len(fams)]
+                fam_turn[c] += 1
+                if by_cat[c][fam]:
+                    selected_items.append(by_cat[c][fam].pop(0))
+                    made_progress = True
+                    break
+        if not made_progress:
+            break
+
+    return selected_items
+
+
+def summarize_system_logs(logs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Computes system-level and per-task quality, cost-per-success, and median/p95 latency."""
+    by_task: dict[str, list[dict[str, Any]]] = {}
+    latencies: list[float] = []
+    gen_costs: list[float] = []
+    judge_costs: list[float] = []
+    successes = 0
+
+    for entry in logs:
+        cat = str(entry.get("task_category") or "unknown")
+        by_task.setdefault(cat, []).append(entry)
+        latencies.append(float(entry.get("latency_ms", 0.0)))
+        gen_costs.append(float(entry.get("cost_usd_calculated") or 0.0))
+        judge_costs.append(float(entry.get("judge_cost_usd") or 0.0))
+        if entry.get("meets_q_min", False):
+            successes += 1
+
+    total = len(logs)
+    total_gen_cost = sum(gen_costs)
+    total_judge_cost = sum(judge_costs)
+    cost_per_success = round(total_gen_cost / successes, 6) if successes > 0 else None
+
+    quality_by_task: dict[str, dict[str, Any]] = {}
+    for cat in sorted(by_task):
+        cat_logs = by_task[cat]
+        cat_n = len(cat_logs)
+        cat_ok = sum(1 for e in cat_logs if e.get("meets_q_min", False))
+        cat_cost = sum(float(e.get("cost_usd_calculated") or 0.0) for e in cat_logs)
+        cat_lats = [float(e.get("latency_ms", 0.0)) for e in cat_logs]
+        quality_by_task[cat] = {
+            "count": cat_n,
+            "successful_answers": cat_ok,
+            "quality_pass_rate": round(cat_ok / cat_n, 4) if cat_n else 0.0,
+            "generation_cost_usd": round(cat_cost, 6),
+            "cost_per_successful_answer_usd": (round(cat_cost / cat_ok, 6) if cat_ok > 0 else None),
+            "p50_latency_ms": round(float(np.percentile(cat_lats, 50)), 2) if cat_lats else 0.0,
+            "p95_latency_ms": round(float(np.percentile(cat_lats, 95)), 2) if cat_lats else 0.0,
+        }
+
+    return {
+        "total_items": total,
+        "successful_answers": successes,
+        "quality_pass_rate": round(successes / total, 4) if total else 0.0,
+        "generation_cost_usd": round(total_gen_cost, 6),
+        "judge_cost_usd": round(total_judge_cost, 6),
+        "cost_per_successful_answer_usd": cost_per_success,
+        "p50_latency_ms": round(float(np.percentile(latencies, 50)), 2) if latencies else 0.0,
+        "p95_latency_ms": round(float(np.percentile(latencies, 95)), 2) if latencies else 0.0,
+        "quality_by_task": quality_by_task,
+    }
+
+
 def run_real_evaluation(
-    sample_size: int = 20,
+    sample_size: int = 64,
     max_budget_usd: float = 2.0,
     repeats: int = 1,
+    split: str = "test",
+    disable_cache: bool = True,
     small_model: str | None = None,
     large_model: str | None = None,
     provider: str = "openrouter",
@@ -348,13 +461,13 @@ def run_real_evaluation(
         print("To protect scientific integrity, synthetic data will NEVER be written")
         print("to `data/results/real/`.")
         print("\nTo generate offline schema fixtures instead, use `--fixture-mode`.")
-        print("\nTo execute a live-provider evaluation:")
+        print("\nTo execute the frozen held-out live-provider comparison:")
         print("  1. Obtain an API key from https://openrouter.ai/keys")
         print("  2. Set the key in your environment or .env file:")
         print("     $env:OPENROUTER_API_KEY = 'sk-or-v1-...'   (PowerShell)")
         print("     export OPENROUTER_API_KEY='sk-or-v1-...'   (Bash)")
         print(
-            "  3. Re-run this script: python scripts/run_real_evaluation.py --sample-size 20 --repeats 1"
+            "  3. Re-run this script: python scripts/run_real_evaluation.py --split test --sample-size 64"
         )
         print("=" * 70 + "\n")
         return 1
@@ -364,13 +477,20 @@ def run_real_evaluation(
     settings.openrouter.large_model = large_model_id
 
     dataset = load_pilot_dataset()
-    dev_items = dataset.get_split("dev")
-    sample_items = dev_items[:sample_size]
+    split_items = dataset.get_split(split)
+    sample_items = select_heldout_items(
+        dataset=dataset,
+        split=split,
+        sample_size=sample_size,
+        subset_path=DEFAULT_HELDOUT_SUBSET_PATH if split == "test" else None,
+        public_only=True,
+    )
 
-    print("=== InferPath Live OpenRouter Real-Provider Benchmark ===")
-    print(f"Provider: {provider} | Pricing Schedule: {pricing_date}")
+    print("=== InferPath Live OpenRouter Held-Out Benchmark ===")
+    print(f"Provider: {provider} | Pricing Schedule: {pricing_date} | Split: {split}")
     print(
-        f"Sample Size: {len(sample_items)} items | Repeats: {repeats} | Max Budget: ${max_budget_usd:.2f}"
+        f"Sample Size: {len(sample_items)} public unseen prompts | Repeats: {repeats} "
+        f"| Caching: {'OFF' if disable_cache else 'ON'} | Max Budget: ${max_budget_usd:.2f}"
     )
     print(f"Small Model: {small_model_id}")
     print(f"Large Model: {large_model_id}")
@@ -395,10 +515,12 @@ def run_real_evaluation(
         judge=judge,
         budget_tracker=budget_tracker,
         include_raw_prompts=True,
+        disable_cache=disable_cache,
     )
 
     systems_to_test = ["System_Small", "System_C", "System_A"]
     summary_results = []
+    logs_by_system: dict[str, list[dict[str, Any]]] = {}
     failed_systems: list[str] = []
 
     for sys_id in systems_to_test:
@@ -421,8 +543,8 @@ def run_real_evaluation(
                     items=sample_items,
                     run_index=rep,
                     seed=42 + rep,
-                    split="dev",
-                    config_hash=f"live_eval_{provider}_{pricing_date}",
+                    split=split,
+                    config_hash=f"live_eval_{split}_{provider}_{pricing_date}_nocache_{disable_cache}",
                     verify_lock=False,
                 )
                 judge_total_cost = getattr(summary, "total_judge_cost_usd", 0.0)
@@ -437,14 +559,15 @@ def run_real_evaluation(
                     sys_latencies.append(l_entry.get("latency_ms", 0.0))
                     all_logs.append(l_entry)
 
+            logs_by_system[sys_id] = all_logs
+
             # Save raw responses per system
             raw_path = OUTPUT_REAL_DIR / f"raw_responses_{sys_id}.json"
             with open(raw_path, "w", encoding="utf-8") as f:
                 json.dump(all_logs, f, indent=2)
 
             total_items_eval = len(sample_items) * repeats
-            p50 = float(np.percentile(sys_latencies, 50)) if sys_latencies else 0.0
-            p95 = float(np.percentile(sys_latencies, 95)) if sys_latencies else 0.0
+            log_stats = summarize_system_logs(all_logs)
             min_lat = float(np.min(sys_latencies)) if sys_latencies else 0.0
             max_lat = float(np.max(sys_latencies)) if sys_latencies else 0.0
             mean_lat = float(np.mean(sys_latencies)) if sys_latencies else 0.0
@@ -459,41 +582,60 @@ def run_real_evaluation(
                     "system": sys_id,
                     "model_id": large_model_id if sys_id == "System_A" else small_model_id,
                     "provider": provider,
+                    "cache_enabled": not disable_cache,
                     "repeats": repeats,
                     "total_items": total_items_eval,
+                    "successful_answers": log_stats["successful_answers"],
                     "quality_pass_rate": round(float(np.mean(sys_qualities)), 4),
                     "generation_cost_usd": round(total_gen_cost, 6),
                     "judge_cost_usd": round(total_j_cost, 6),
                     "total_cost_usd": round(total_sys_cost, 6),
+                    "cost_per_successful_answer_usd": log_stats["cost_per_successful_answer_usd"],
                     "provider_reported_cost_usd": round(total_sys_cost, 6),
                     "min_latency_ms": round(min_lat, 2),
                     "max_latency_ms": round(max_lat, 2),
                     "avg_latency_ms": round(mean_lat, 2),
-                    "p50_latency_ms": round(p50, 2),
-                    "p95_latency_ms": round(p95, 2),
+                    "p50_latency_ms": log_stats["p50_latency_ms"],
+                    "p95_latency_ms": log_stats["p95_latency_ms"],
                     "std_latency_ms": round(std_lat, 2),
                     "cache_hit_rate": round(sys_cache_hits / total_items_eval, 4),
                     "fallback_rate": round(sys_fallback_counts / total_items_eval, 4),
+                    "quality_by_task": log_stats["quality_by_task"],
                 }
             )
+            cps = log_stats["cost_per_successful_answer_usd"]
+            cps_str = f"${cps:.6f}" if cps is not None else "N/A"
             print(
                 f"    Completed {sys_id}: Quality={float(np.mean(sys_qualities)) * 100:.1f}%, "
-                f"Gen Cost=${total_gen_cost:.5f}, Judge Cost=${total_j_cost:.5f}, "
-                f"Latency: p50={p50:.1f}ms, p95={p95:.1f}ms, std={std_lat:.1f}ms"
+                f"Gen Cost=${total_gen_cost:.5f}, Cost/Success={cps_str}, "
+                f"Latency: p50={log_stats['p50_latency_ms']:.1f}ms, p95={log_stats['p95_latency_ms']:.1f}ms"
             )
         except Exception as e:
             print(f"    Failed execution for {sys_id}: {e}")
             failed_systems.append(sys_id)
+
+    paired_comparisons: dict[str, Any] = {}
+    if "System_C" in logs_by_system and "System_Small" in logs_by_system:
+        paired_comparisons["System_C_vs_System_Small"] = compute_paired_quality_difference_ci(
+            logs_by_system["System_Small"], logs_by_system["System_C"]
+        )
+    if "System_C" in logs_by_system and "System_A" in logs_by_system:
+        paired_comparisons["System_C_vs_System_A"] = compute_paired_quality_difference_ci(
+            logs_by_system["System_A"], logs_by_system["System_C"]
+        )
 
     summary_file = OUTPUT_REAL_DIR / "real_pilot_summary.json"
     with open(summary_file, "w", encoding="utf-8") as f:
         json.dump(
             {
                 "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "split": split,
+                "public_only": True,
+                "cache_enabled": not disable_cache,
                 "sample_size": len(sample_items),
                 "repeats": repeats,
-                "total_dev_items": len(dev_items),
-                "is_partial_comparison": len(sample_items) < len(dev_items),
+                "total_split_items": len(split_items),
+                "is_partial_comparison": len(sample_items) < len(split_items),
                 "adapter_mode": "real",
                 "pricing_table_date": pricing_date,
                 "provider": provider,
@@ -511,6 +653,7 @@ def run_real_evaluation(
                 "total_judge_cost_usd": round(sum(r["judge_cost_usd"] for r in summary_results), 6),
                 "budget_cap_usd": max_budget_usd,
                 "budget_spent_usd": round(budget_tracker.total_spent_usd, 6),
+                "paired_quality_comparisons": paired_comparisons,
                 "results": summary_results,
             },
             f,
@@ -530,7 +673,24 @@ def run_real_evaluation(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Run curated live OpenRouter benchmark.")
-    parser.add_argument("--sample-size", type=int, default=20, help="Number of items to sample.")
+    parser.add_argument(
+        "--split",
+        type=str,
+        choices=["test", "dev"],
+        default="test",
+        help="Dataset split to sample unseen public prompts from (default: test).",
+    )
+    parser.add_argument(
+        "--sample-size",
+        type=int,
+        default=64,
+        help="Number of balanced public prompts to evaluate (default: 64).",
+    )
+    parser.add_argument(
+        "--enable-cache",
+        action="store_true",
+        help="Enable exact cache during evaluation (disabled by default for fair cold comparison).",
+    )
     parser.add_argument(
         "--max-budget", type=float, default=2.0, help="Maximum budget ceiling in USD."
     )
@@ -581,6 +741,8 @@ if __name__ == "__main__":
             sample_size=args.sample_size,
             max_budget_usd=args.max_budget,
             repeats=args.repeats,
+            split=args.split,
+            disable_cache=not args.enable_cache,
             small_model=args.small_model,
             large_model=args.large_model,
             provider=args.provider,

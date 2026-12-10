@@ -304,11 +304,9 @@ def run_full_benchmark_suite(
     task_family_rows = compute_per_task_family_breakdown(items, sys_a_logs_first, sys_c_logs_first)
     task_family_table_md = format_markdown_table(task_family_rows)
 
-    # Paired quality difference bootstrap CI between System C and System A
-    passes_a = [1.0 if log.get("meets_q_min", False) else 0.0 for log in sys_a_logs_first]
-    passes_c = [1.0 if log.get("meets_q_min", False) else 0.0 for log in sys_c_logs_first]
+    # Paired quality difference clustered bootstrap CI between System C and System A (paired by item_id)
     quality_diff_ci = compute_paired_quality_difference_ci(
-        passes_a, passes_c, n_resamples=1000, confidence_level=0.95, seed=42
+        sys_a_logs_first, sys_c_logs_first, n_resamples=1000, confidence_level=0.95, seed=42
     )
 
     # Sensitivity Analysis across cache hit rates and model price schedules

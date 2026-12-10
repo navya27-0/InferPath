@@ -369,7 +369,11 @@ class ResultFinalizer:
         final_tier = output.tier
         prompt_digest = hash_prompt(request.prompt)
 
-        # Evaluate actual post-execution constraints
+        # Evaluate actual post-execution constraints:
+        # Budget and latency compare measured/calculated totals against limits.
+        # Quality verifies (1) pre-dispatch tier prior >= minimum_quality and
+        # (2) deterministic post-execution output validators passed; this is a
+        # structural/format gate rather than proof of per-item semantic quality.
         actual_constraints_satisfied = decision.constraints_satisfied
         unsatisfied_actual = list(decision.unsatisfied_constraints)
         if (
