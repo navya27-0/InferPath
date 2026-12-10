@@ -1,0 +1,120 @@
+{
+  "status": "outcome_trained_dev_split",
+  "train_families_count": 25,
+  "val_families_count": 8,
+  "family_overlap_count": 0,
+  "train_rows_count": 212,
+  "val_rows_count": 67,
+  "frozen_threshold": 0.45,
+  "historical_tier_rate_baseline": {
+    "tier_pass_rates": {
+      "deterministic_a": 1.0,
+      "small_model_c": 0.77,
+      "large_model_d": 0.77,
+      "template_b": 0.75
+    },
+    "val_brier_score": 0.1634
+  },
+  "logistic_regression": {
+    "val_brier_score": 0.1953,
+    "val_roc_auc": 0.4178,
+    "val_ece": 0.1765
+  },
+  "threshold_curve": [
+    {
+      "threshold": 0.45,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.5,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.55,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.6,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.65,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.7,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.75,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.8,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.85,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    },
+    {
+      "threshold": 0.9,
+      "val_pass_rate": 0.7812,
+      "val_avg_cost_usd": 6e-06,
+      "n_val_items": 32
+    }
+  ],
+  "reliability_bins": [
+    {
+      "bin_range": "[0.0, 0.2]",
+      "sample_count": 0,
+      "mean_predicted_prob": null,
+      "empirical_pass_rate": null
+    },
+    {
+      "bin_range": "[0.2, 0.4]",
+      "sample_count": 0,
+      "mean_predicted_prob": null,
+      "empirical_pass_rate": null
+    },
+    {
+      "bin_range": "[0.4, 0.6]",
+      "sample_count": 6,
+      "mean_predicted_prob": 0.5019,
+      "empirical_pass_rate": 1.0
+    },
+    {
+      "bin_range": "[0.6, 0.8]",
+      "sample_count": 38,
+      "mean_predicted_prob": 0.6777,
+      "empirical_pass_rate": 0.7895
+    },
+    {
+      "bin_range": "[0.8, 1.0]",
+      "sample_count": 23,
+      "mean_predicted_prob": 0.9386,
+      "empirical_pass_rate": 0.7391
+    }
+  ],
+  "dev_items_count": 160,
+  "untried_or_ineligible_grid_rows": 361,
+  "frozen_threshold_used_by_router": 0.45
+}

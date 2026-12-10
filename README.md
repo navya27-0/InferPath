@@ -15,6 +15,15 @@ InferPath is a **research prototype with production-style safeguards** that rout
 | `"Summarize the architectural bottlenecks in..."` | `public`, $Q_{\min}=0.70$ | `small_model_c` ($\to$ `large_model_d` on failure) | Lowest-cost tier whose prior satisfies $\hat{Q}(C) \ge 0.70$. If output validators flag an empty/refusal/format failure, bounded single-step fallback escalates once to `Tier D`. |
 | `"Draft an email containing SSN 123-45-6789"` | `internal` / `confidential` (or detected PII) | `privacy_block` (`R01`, HTTP 403) | External transmission is blocked before any provider call. Caller-declared `privacy_class` is the hard boundary; regex DLP acts only as a backup layer (`38.5%` FNR on obfuscated probes). |
 
+**Worked trace (`POST /v1/respond`):**
+```json
+{
+  "selected_tier": "deterministic_a",
+  "route_trace": [{"step": "routing", "strategy": "system_c", "selected_tier": "deterministic_a", "rule_id": "R04", "reason": "Matched unit conversion intent; $0.00 cost."}],
+  "cost_usd_calculated": {"value": 0.0, "provenance": "calculated"}
+}
+```
+
 ---
 
 ## Benchmark Summary
@@ -23,17 +32,17 @@ InferPath is a **research prototype with production-style safeguards** that rout
 ### Headline Comparison (`dev` split, 160 items, Deterministic Simulation)
 
 > [!IMPORTANT]
-> All headline numbers below come from **offline deterministic mock adapters** (`dev` split, 160 items, 28 private prompts intercepted at Stage 1). Costs are **calculated** from token counts and dated pricing (`2026-10-01`). **No qualifying live-provider benchmark is published yet.**
+> All headline numbers below come from **offline deterministic mock adapters** (`dev` split, 160 items: 132 answerable + 28 private prompts intercepted at Stage 1 with 100.0% policy block success). Costs are **calculated** from token counts and dated pricing (`2026-10-01`). **No qualifying live-provider benchmark is published yet.**
 
-| System | Quality Pass Rate | Total Cost (USD) | Mean Latency | P95 Latency | Provenance |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **Always-Large** (`System_A`) | 69.4% `[SIMULATED]` | $0.0272 `[CALCULATED]` | 89.5 ms | 124.0 ms | Mock Tier D |
-| **Always-Small** (`System_Small`) | 65.6% `[SIMULATED]` | $0.0004 `[CALCULATED]` | 29.1 ms | 57.5 ms | Mock Tier C |
-| **InferPath** (`System_C`) | 63.1% `[SIMULATED]` | $0.0041 `[CALCULATED]` | 25.8 ms | 52.3 ms | Multi-Tier Router |
+| System | Overall Pass Rate | Answerable Pass Rate | Total Cost (USD) | Mean Latency | P95 Latency | Provenance |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Always-Large** (`System_A`) | 67.5% `[SIMULATED]` | 81.8% | $0.0297 `[CALCULATED]` | 91.9 ms | 136.0 ms | Mock Tier D |
+| **Always-Small** (`System_Small`) | 67.5% `[SIMULATED]` | 81.8% | $0.0006 `[CALCULATED]` | 38.3 ms | 71.0 ms | Mock Tier C |
+| **InferPath** (`System_C`) | 63.7% `[SIMULATED]` | 77.3% | $0.0087 `[CALCULATED]` | 27.7 ms | 64.1 ms | Multi-Tier Router |
 
 **Reading both baselines honestly:**
-- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **84.9%** (`$0.0041` vs `$0.0272`) and mean latency by **71.2%** (`25.8 ms` vs `89.5 ms`, 3.47× faster), trading off **-6.3 percentage points** in pass rate (`63.1%` vs `69.4%`).
-- **vs. Always-Small (`System_Small`)**: Slightly faster (`25.8 ms` vs `29.1 ms`) via local Tier A/B execution and exact caching, **but ~10× more expensive (`$0.0041` vs `$0.0004`) and 2.5 percentage points lower in pass rate (`63.1%` vs `65.6%`)**. The extra cost comes from Tier D escalations (4.4% validation fallback + 5.6% statically escalated reasoning items), while rigid Tier B templates lowered template pass rates (`56.2%`). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.
+- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **70.7%** ($0.0087 vs $0.0297) and mean latency by **69.9%** (27.7 ms vs 91.9 ms), trading off **-3.8 percentage points** in overall pass rate (63.7% vs 67.5%).
+- **vs. Always-Small (`System_Small`)**: Faster (27.7 ms vs 38.3 ms) via local Tier A/B execution and exact caching, **but 14.5x more expensive ($0.0087 vs $0.0006) and -3.8 percentage points in pass rate (63.7% vs 67.5%)**. The extra cost comes from Tier D escalations (validation fallback + statically escalated reasoning items). On the 16 public `templated_documents` items, fixing English-only template gating, `leave_application` header ordering, `'to client ...'` extraction, and clarification scoring lifted `System_C` from **9/16** to **13/16** (vs **15/16** for `System_A`). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.
 
 **Live-Provider Status:**
 - *No live-provider run is currently committed.* Use [`scripts/run_real_evaluation.py`](scripts/run_real_evaluation.py) with `OPENROUTER_API_KEY` to run `Always-Small`, `Always-Large`, and `InferPath` with caching off across the frozen 64-item balanced, public `test` subset ([`data/heldout_real_subset.json`](data/heldout_real_subset.json)).
@@ -53,6 +62,7 @@ Runs completely offline with deterministic mock adapters by default—no network
 git clone https://github.com/navya27-0/InferPath.git && cd inferpath
 uv sync --frozen --extra dev
 uv run pytest -m "not live"
+uv run python scripts/reproduce_all.py
 
 # Optional: start API + Streamlit dashboard locally
 uv run uvicorn inferpath.api.main:app --port 8000

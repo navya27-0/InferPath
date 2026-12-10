@@ -1,8 +1,16 @@
 review_id,item_id,tier,task_category,prompt,required_criteria,candidate_a_text,candidate_b_text,reviewer_id,score_a_1_to_5,score_b_1_to_5,rationale,disagreement_notes
 REV_0001_R1,item_0255,difficult,multi_step_reasoning,"Analyze this pseudocode for concurrency defects: 'thread1: read(x); x = x + 1; write(x);' and 'thread2: read(x); x = x + 2; write(x);'. If initial x = 0, identify all possible final values of x.",Repeat,"Analysis: Threads 1, 2, and 3 create a race condition on shared variables without proper synchronization.","Analysis: Threads 1, 2, and 3 create a race condition on shared variables without proper synchronization.",Reviewer_1,,,,
 REV_0001_R2,item_0255,difficult,multi_step_reasoning,"Analyze this pseudocode for concurrency defects: 'thread1: read(x); x = x + 1; write(x);' and 'thread2: read(x); x = x + 2; write(x);'. If initial x = 0, identify all possible final values of x.",Repeat,"Analysis: Threads 1, 2, and 3 create a race condition on shared variables without proper synchronization.","Analysis: Threads 1, 2, and 3 create a race condition on shared variables without proper synchronization.",Reviewer_2,,,,
-REV_0002_R1,item_0246,difficult,multi_step_reasoning,Solve the three mislabeled fruit boxes puzzle where drawing an apple from the mixed label identifies the boxes,Correct logic solution,[mock-large] Deterministic simulated completion for request a236e237.,[mock-small] Deterministic simulated completion for request a236e237.,Reviewer_1,,,,
-REV_0002_R2,item_0246,difficult,multi_step_reasoning,Solve the three mislabeled fruit boxes puzzle where drawing an apple from the mixed label identifies the boxes,Correct logic solution,[mock-large] Deterministic simulated completion for request a236e237.,[mock-small] Deterministic simulated completion for request a236e237.,Reviewer_2,,,,
+REV_0002_R1,item_0246,difficult,multi_step_reasoning,Solve the three mislabeled fruit boxes puzzle where drawing an apple from the mixed label identifies the boxes,Correct logic solution,"# Analysis and Findings
+Addressing the inquiry: 'Solve the three mislabeled fruit boxes puzzle where drawing ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.","# Analysis and Findings
+Addressing the inquiry: 'Solve the three mislabeled fruit boxes puzzle where drawing ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.",Reviewer_1,,,,
+REV_0002_R2,item_0246,difficult,multi_step_reasoning,Solve the three mislabeled fruit boxes puzzle where drawing an apple from the mixed label identifies the boxes,Correct logic solution,"# Analysis and Findings
+Addressing the inquiry: 'Solve the three mislabeled fruit boxes puzzle where drawing ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.","# Analysis and Findings
+Addressing the inquiry: 'Solve the three mislabeled fruit boxes puzzle where drawing ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.",Reviewer_2,,,,
 REV_0003_R1,item_0281,difficult,synthesis,"Synthesize a structured technical comparison between PostgreSQL and MongoDB evaluating data modeling, ACID transaction guarantees, and horizontal scaling capabilities.",Compares relational schema vs document model; ACID multi-document guarantees; Horizontal scaling tradeoffs,"# Data Model
 PostgreSQL is a relational database using structured SQL schemas, whereas MongoDB is a flexible document store.
 # Transactions
@@ -31,8 +39,12 @@ Proposal: Deploy a multi-region infrastructure with automated load balancer dist
 REV_0004_R2,item_0292,difficult,synthesis,Design cloud architecture proposal in Markdown with # Components and # Failover Strategy,Markdown headings,"# High-Availability Cloud Architecture
 Proposal: Deploy a multi-region infrastructure with automated load balancer distribution, database replication, and an in-memory cache cluster.","# High-Availability Cloud Architecture
 Proposal: Deploy a multi-region infrastructure with automated load balancer distribution, database replication, and an in-memory cache cluster.",Reviewer_2,,,,
-REV_0005_R1,item_0285,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Simplifying onboarding; Streamlining pricing tiers; Preserving support quality,"Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.","Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.",Reviewer_1,,,,
-REV_0005_R2,item_0285,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Simplifying onboarding; Streamlining pricing tiers; Preserving support quality,"Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.","Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.",Reviewer_2,,,,
+REV_0005_R1,item_0285,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Simplifying onboarding; Streamlining pricing tiers; Preserving support quality,"MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.","MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.",Reviewer_1,,,,
+REV_0005_R2,item_0285,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Simplifying onboarding; Streamlining pricing tiers; Preserving support quality,"MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.","MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.",Reviewer_2,,,,
 REV_0006_R1,item_0008,easy,arithmetic_and_unit_conversion,Convert 25°C to Fahrenheit for an engineering report,Exact temperature 77°F,25°C is equal to 77°F.,25°C is equal to 77°F.,Reviewer_1,,,,
 REV_0006_R2,item_0008,easy,arithmetic_and_unit_conversion,Convert 25°C to Fahrenheit for an engineering report,Exact temperature 77°F,25°C is equal to 77°F.,25°C is equal to 77°F.,Reviewer_2,,,,
 REV_0007_R1,item_0004,easy,arithmetic_and_unit_conversion,Calculate: 125 * 8 + 450 and output JSON,JSON format; Value 1450,1450,The calculated result is 1450.,Reviewer_1,,,,
@@ -66,6 +78,7 @@ Employee: John Doe
 Dates: 2026-11-01 to 2026-11-05
 Reason: family emergency
 Leave Type: emergency leave","LEAVE APPLICATION
+Employee: John Doe
 Date: Not specified
 To: Supervisor
 
@@ -83,6 +96,7 @@ Employee: John Doe
 Dates: 2026-11-01 to 2026-11-05
 Reason: family emergency
 Leave Type: emergency leave","LEAVE APPLICATION
+Employee: John Doe
 Date: Not specified
 To: Supervisor
 
@@ -155,8 +169,16 @@ REV_0025_R2,item_0176,moderate,summarization,Summarize user rights as 3 bullet p
 - Database index optimization",Reviewer_2,,,,
 REV_0026_R1,item_0170,moderate,summarization,What is the key rule passed in the municipal environmental policy for commercial buildings?,Key policy mandate,The environmental policy mandates commercial buildings to achieve net-zero emissions by 2030 through renewable energy investments.,The environmental policy mandates commercial buildings to achieve net-zero emissions by 2030 through renewable energy investments.,Reviewer_1,,,,
 REV_0026_R2,item_0170,moderate,summarization,What is the key rule passed in the municipal environmental policy for commercial buildings?,Key policy mandate,The environmental policy mandates commercial buildings to achieve net-zero emissions by 2030 through renewable energy investments.,The environmental policy mandates commercial buildings to achieve net-zero emissions by 2030 through renewable energy investments.,Reviewer_2,,,,
-REV_0027_R1,item_0090,easy,rewriting,"Format the migration steps as 3 bullets: database migration to Postgres, update API routes, set up pooling",Bullet formatting,[mock-small] Deterministic simulated completion for request b0a893c1.,[mock-large] Deterministic simulated completion for request b0a893c1.,Reviewer_1,,,,
-REV_0027_R2,item_0090,easy,rewriting,"Format the migration steps as 3 bullets: database migration to Postgres, update API routes, set up pooling",Bullet formatting,[mock-small] Deterministic simulated completion for request b0a893c1.,[mock-large] Deterministic simulated completion for request b0a893c1.,Reviewer_2,,,,
+REV_0027_R1,item_0090,easy,rewriting,"Format the migration steps as 3 bullets: database migration to Postgres, update API routes, set up pooling",Bullet formatting,"# Analysis and Findings
+Addressing the inquiry: 'Format the migration steps as 3 bullets: database migration ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.","# Analysis and Findings
+Addressing the inquiry: 'Format the migration steps as 3 bullets: database migration ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.",Reviewer_1,,,,
+REV_0027_R2,item_0090,easy,rewriting,"Format the migration steps as 3 bullets: database migration to Postgres, update API routes, set up pooling",Bullet formatting,"# Analysis and Findings
+Addressing the inquiry: 'Format the migration steps as 3 bullets: database migration ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.","# Analysis and Findings
+Addressing the inquiry: 'Format the migration steps as 3 bullets: database migration ...'
+This evaluation validates that the operational requirements, formatting constraints, and domain specifications are rigorously satisfied.",Reviewer_2,,,,
 REV_0028_R1,item_0294,difficult,synthesis,Provide balanced analysis of pros and cons of remote work for software engineering teams,Balanced synthesis,"# Remote Work Synthesis
 Empirical research highlights enhanced productivity and employee retention alongside communication friction and social isolation risks.","# Remote Work Synthesis
 Empirical research highlights enhanced productivity and employee retention alongside communication friction and social isolation risks.",Reviewer_1,,,,
@@ -165,5 +187,9 @@ Empirical research highlights enhanced productivity and employee retention along
 Empirical research highlights enhanced productivity and employee retention alongside communication friction and social isolation risks.",Reviewer_2,,,,
 REV_0029_R1,item_0001,easy,arithmetic_and_unit_conversion,Calculate: 125 * 8 + 450,Accurate calculation result,The calculated result is 1450.,1450,Reviewer_1,,,,
 REV_0029_R2,item_0001,easy,arithmetic_and_unit_conversion,Calculate: 125 * 8 + 450,Accurate calculation result,The calculated result is 1450.,1450,Reviewer_2,,,,
-REV_0030_R1,item_0287,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Repeat,"Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.","Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.",Reviewer_1,,,,
-REV_0030_R2,item_0287,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Repeat,"Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.","Synthesis: The research highlights friction in user onboarding, confusion over pricing tiers, and provides a clear recommendation for streamlined workflows.",Reviewer_2,,,,
+REV_0030_R1,item_0287,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Repeat,"MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.","MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.",Reviewer_1,,,,
+REV_0030_R2,item_0287,difficult,synthesis,"Synthesize three user research findings (high friction on onboarding, confusing pricing tiers, fast customer support) into two actionable product roadmap recommendations.",Repeat,"MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.","MUTUAL NON-DISCLOSURE AGREEMENT (NDA)
+This Confidentiality Agreement is entered into by Aegis Systems and employee Sarah Chen.",Reviewer_2,,,,

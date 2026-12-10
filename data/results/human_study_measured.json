@@ -27,5 +27,27 @@
       3.975
     ],
     "sample_size_evaluations": 120
+  },
+  "pair_audit": {
+    "unique_items_count": 30,
+    "identical_candidate_pairs": 23,
+    "identical_pair_rate": 0.7667,
+    "note": "Audits how often Candidate A and Candidate B had identical text in data/human_ratings.csv (e.g., when both systems returned the same deterministic or fallback response)."
+  },
+  "prompt_level_paired_bootstrap": {
+    "prompt_count": 30,
+    "mean_prompt_score_out_of_5": 3.8417,
+    "ci_95_prompt_mean": [
+      3.6,
+      4.0833
+    ],
+    "mean_score_diff_a_minus_b": -0.1833,
+    "ci_95_diff": [
+      -0.3167,
+      -0.05
+    ],
+    "win_a_count": 1,
+    "win_b_count": 11,
+    "tie_count": 18
   }
 }

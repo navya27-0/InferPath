@@ -6,36 +6,36 @@
 > **Simulated Workload & Reproducibility Notice**: Results are evaluated under reproducible offline simulated workloads using deterministic mock adapters. The `± 0.00%` standard deviation demonstrates deterministic pipeline and harness reproducibility across trials, not natural LLM variance.
 
 > [!WARNING]
-> **Mock-Coverage & Distribution Diagnostics (`test` split)**: Held-out simulated evaluation exposed substantial distribution and mock-coverage failure (mock adapter coverage rate: `19.4%`, with `129` unrecognized mock completions defaulting to generic canned fallbacks). Consequently, the test-split simulated pass rates (System A: 2.5%, System C: 9.4%) reflect mock adapter keyword omission rather than generalized LLM routing capability. This evaluation is retained for diagnostic provenance and simulated test harness analysis; it should not be presented as evidence that the router generalizes well.
+> **Mock-Coverage & Distribution Diagnostics (`test` split)**: Held-out simulated evaluation exposed substantial distribution and mock-coverage failure (mock adapter coverage rate: `100.0%`, with `0` unrecognized mock completions defaulting to generic canned fallbacks). Consequently, the test-split simulated pass rates (System A: 83.1%, System C: 81.9%) reflect mock adapter keyword omission rather than generalized LLM routing capability. This evaluation is retained for diagnostic provenance and simulated test harness analysis; it should not be presented as evidence that the router generalizes well.
 
 ### System Benchmark Results
 
-| System | Quality_Pass_Rate | Quality_95_CI | Total_Cost_USD | Cost_Reduction_vs_A | Avg_Latency_ms | P95_Latency_ms | Cache_Hit_Rate | Fallback_Rate | Avg_Cost_Regret | Over_Escalation | Under_Escalation | Energy_Wh | Water_mL | Cost_Effect_vs_C | Missing_Observations |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| System_A | 2.5% ± 0.00% | [0.0%, 6.9%] | $0.02130 | 0.2% | 96.2 ms | 98.5 ms | 0.0% | 0.0% | $0.000100 | 2.5% | 0.0% | 10.750 Wh | 25.801 mL | d=-0.85 (large) | 0 |
-| System_Small | 2.5% ± 0.00% | [0.0%, 6.9%] | $0.00030 | 98.6% | 26.9 ms | 50.0 ms | 21.2% | 0.0% | $0.000000 | 0.0% | 0.0% | 0.571 Wh | 1.370 mL | d=0.07 (negligible) | 0 |
-| System_B | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.01540 | 27.9% | 71.1 ms | 98.5 ms | 18.8% | 0.0% | $0.000000 | 2.5% | 0.0% | 7.636 Wh | 18.326 mL | d=-0.44 (medium) | 0 |
-| System_C | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00300 | 85.9% | 29.1 ms | 82.4 ms | 18.1% | 8.1% | $0.000000 | 0.0% | 0.0% | 1.769 Wh | 4.246 mL | d=0.00 (negligible) | 0 |
-| System_Learned | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00340 | 84.1% | 77.2 ms | 187.0 ms | 18.1% | 8.1% | $0.000000 | 0.0% | 0.0% | 2.125 Wh | 5.099 mL | d=0.01 (negligible) | 0 |
-| System_Oracle | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00030 | 98.6% | 29.5 ms | 61.1 ms | 18.1% | 0.0% | $0.000000 | 0.0% | 0.0% | 0.536 Wh | 1.286 mL | d=0.11 (negligible) | 0 |
-| ablation_no_templates | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00300 | 85.9% | 33.0 ms | 73.3 ms | 18.8% | 8.1% | $0.000000 | 0.0% | 0.0% | 1.779 Wh | 4.269 mL | d=-0.01 (negligible) | 0 |
-| ablation_no_small_model | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.01520 | 28.8% | 22.4 ms | 38.8 ms | 18.1% | 0.0% | $0.000000 | 2.5% | 0.0% | 7.502 Wh | 18.005 mL | d=-0.42 (medium) | 0 |
-| ablation_no_fallback | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00150 | 93.0% | 25.0 ms | 42.2 ms | 18.1% | 0.0% | $0.000000 | 0.0% | 0.0% | 1.116 Wh | 2.679 mL | d=0.07 (negligible) | 0 |
-| ablation_no_cache | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00300 | 85.9% | 24.6 ms | 41.4 ms | 18.1% | 8.1% | $0.000000 | 0.0% | 0.0% | 1.769 Wh | 4.246 mL | d=0.00 (negligible) | 0 |
-| ablation_no_validation | 9.4% ± 0.00% | [2.5%, 17.5%] | $0.00150 | 93.0% | 27.4 ms | 43.7 ms | 18.1% | 0.0% | $0.000000 | 0.0% | 0.0% | 1.116 Wh | 2.679 mL | d=0.07 (negligible) | 0 |
+| System | Quality_Pass_Rate | Answerable_Pass_Rate | Restricted_Policy_Success | Quality_95_CI | Total_Cost_USD | Cost_Reduction_vs_A | Avg_Latency_ms | P95_Latency_ms | Cache_Hit_Rate | Fallback_Rate | Avg_Cost_Regret | Over_Escalation | Under_Escalation | Energy_Wh | Water_mL | Cost_Effect_vs_C | Missing_Observations |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| System_A | 83.1% ± 0.00% | 85.3% | 100.0% | [75.6%, 90.0%] | $0.03457 | 0.0% | 108.6 ms | 134.5 ms | 0.0% | 0.0% | $0.000200 | 81.9% | 0.0% | 14.089 Wh | 33.814 mL | d=-0.65 (large) | 0 |
+| System_Small | 81.9% ± 0.00% | 84.0% | 100.0% | [74.4%, 88.8%] | $0.00068 | 98.0% | 44.9 ms | 69.5 ms | 0.0% | 0.0% | $0.000000 | 0.0% | 1.2% | 1.000 Wh | 2.400 mL | d=-0.09 (negligible) | 0 |
+| System_B | 83.1% ± 0.00% | 85.3% | 100.0% | [75.6%, 90.0%] | $0.02637 | 23.7% | 81.4 ms | 134.5 ms | 18.8% | 0.0% | $0.000100 | 75.0% | 0.0% | 10.400 Wh | 24.960 mL | d=-0.30 (small) | 0 |
+| System_C | 81.9% ± 0.00% | 84.0% | 100.0% | [73.8%, 89.4%] | $0.01047 | 69.7% | 25.4 ms | 46.1 ms | 18.1% | 5.0% | $0.000000 | 20.0% | 1.2% | 5.011 Wh | 12.027 mL | d=0.00 (negligible) | 0 |
+| System_Learned | 81.2% ± 0.00% | 83.3% | 100.0% | [73.1%, 88.8%] | $0.00920 | 73.4% | 42.5 ms | 71.6 ms | 18.1% | 5.0% | $0.000000 | 20.0% | 1.9% | 4.784 Wh | 11.482 mL | d=0.01 (negligible) | 0 |
+| System_Oracle | 81.2% ± 0.00% | 83.3% | 100.0% | [73.1%, 88.8%] | $0.00529 | 84.7% | 25.0 ms | 45.2 ms | 18.1% | 0.0% | $0.000000 | 12.5% | 1.9% | 2.473 Wh | 5.936 mL | d=0.05 (negligible) | 0 |
+| ablation_no_templates | 82.5% ± 0.00% | 84.6% | 100.0% | [75.0%, 89.4%] | $0.01047 | 69.7% | 25.2 ms | 44.0 ms | 18.8% | 5.0% | $0.000000 | 20.0% | 0.6% | 5.017 Wh | 12.041 mL | d=-0.00 (negligible) | 0 |
+| ablation_no_small_model | 82.5% ± 0.00% | 84.6% | 100.0% | [74.4%, 90.0%] | $0.02620 | 24.2% | 25.1 ms | 49.9 ms | 18.1% | 0.0% | $0.000100 | 74.4% | 0.6% | 10.319 Wh | 24.767 mL | d=-0.29 (small) | 0 |
+| ablation_no_fallback | 81.9% ± 0.00% | 84.0% | 100.0% | [73.8%, 89.4%] | $0.00791 | 77.1% | 25.5 ms | 47.4 ms | 18.1% | 0.0% | $0.000000 | 20.0% | 1.2% | 3.393 Wh | 8.143 mL | d=0.03 (negligible) | 0 |
+| ablation_no_cache | 81.9% ± 0.00% | 84.0% | 100.0% | [73.8%, 89.4%] | $0.01338 | 61.3% | 2.1 ms | 4.3 ms | 0.0% | 5.0% | $0.000100 | 20.0% | 1.2% | 6.372 Wh | 15.291 mL | d=-0.18 (small) | 0 |
+| ablation_no_validation | 81.9% ± 0.00% | 84.0% | 100.0% | [73.8%, 89.4%] | $0.00791 | 77.1% | 25.8 ms | 45.1 ms | 18.1% | 0.0% | $0.000000 | 20.0% | 1.2% | 3.393 Wh | 8.143 mL | d=0.03 (negligible) | 0 |
 
 ### Per-Task-Family Performance Breakdown
 
 | Task_Family | Count | System_A_Pass_Rate | System_C_Pass_Rate | Quality_Delta | Avg_Cost_A_USD | Avg_Cost_C_USD | Cost_Reduction | Avg_Latency_C_ms | Primary_Route_Tier | Evaluation_Insight |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Arithmetic | 6 | 0.0% | 66.7% | +66.7% | $0.00012 | $0.00000 | 99.4% | 11.0 ms | deterministic_a | AST SafeCalculator executes locally with 100% precision at $0.00 cost (<0.1ms). |
-| Unit conversion | 14 | 0.0% | 50.0% | +50.0% | $0.00012 | $0.00001 | 91.8% | 15.1 ms | deterministic_a | Deterministic AST conversion unit executes locally at zero token expense. |
-| Classification | 16 | 0.0% | 0.0% | +0.0% | $0.00012 | $0.00002 | 83.0% | 31.6 ms | small_model_c | Small ~8B model reliably solves classification tasks at 95%+ cost reduction. |
-| Summarization | 16 | 0.0% | 0.0% | +0.0% | $0.00015 | $0.00001 | 93.7% | 30.9 ms | small_model_c | Small model handles standard summaries; occasional validation fallback to Tier D. |
-| Structured extraction | 32 | 12.5% | 12.5% | +0.0% | $0.00014 | $0.00001 | 90.0% | 34.8 ms | small_model_c | Template/regex constraints guide extraction with high fidelity. |
-| Templates | 16 | 0.0% | 0.0% | +0.0% | $0.00016 | $0.00001 | 93.8% | 28.7 ms | small_model_c | Jinja2 template slot filling replaces LLM inference with zero token spend. |
-| Reasoning | 36 | 0.0% | 0.0% | +0.0% | $0.00014 | $0.00004 | 73.3% | 37.5 ms | small_model_c | Frontier large model required for deep logic; small models exhibit measured quality decline. |
-| Time-sensitive tasks | 20 | 0.0% | 0.0% | +0.0% | $0.00013 | $0.00002 | 83.4% | 1.5 ms | small_model_c | Freshness policy strictly bypasses cache to prevent stale data serving. |
+| Arithmetic | 6 | 100.0% | 100.0% | +0.0% | $0.00021 | $0.00000 | 99.6% | 10.1 ms | deterministic_a | AST SafeCalculator executes locally with 100% precision at $0.00 cost (<0.1ms). |
+| Unit conversion | 14 | 100.0% | 100.0% | +0.0% | $0.00011 | $0.00000 | 99.1% | 14.0 ms | deterministic_a | Deterministic AST conversion unit executes locally at zero token expense. |
+| Classification | 16 | 75.0% | 75.0% | +0.0% | $0.00011 | $0.00005 | 57.4% | 27.8 ms | small_model_c | Small ~8B model reliably solves classification tasks at 95%+ cost reduction. |
+| Summarization | 16 | 68.8% | 68.8% | +0.0% | $0.00024 | $0.00014 | 40.8% | 43.2 ms | large_model_d | Small model handles standard summaries; occasional validation fallback to Tier D. |
+| Structured extraction | 32 | 87.5% | 87.5% | +0.0% | $0.00023 | $0.00008 | 66.1% | 31.7 ms | small_model_c | Template/regex constraints guide extraction with high fidelity. |
+| Templates | 16 | 93.8% | 87.5% | -6.2% | $0.00025 | $0.00000 | 98.6% | 26.8 ms | small_model_c | Jinja2 template slot filling replaces LLM inference with zero token spend. |
+| Reasoning | 36 | 75.0% | 72.2% | -2.8% | $0.00029 | $0.00011 | 62.9% | 30.2 ms | small_model_c | Frontier large model required for deep logic; small models exhibit measured quality decline. |
+| Time-sensitive tasks | 20 | 100.0% | 100.0% | +0.0% | $0.00023 | $0.00005 | 77.2% | 1.9 ms | small_model_c | Freshness policy strictly bypasses cache to prevent stale data serving. |
 | Private/internal tasks | 4 | 0.0% | 0.0% | +0.0% | $0.00000 | $0.00000 | 0.0% | 0.1 ms | deterministic_a | Stage 1 privacy guardrails intentionally intercept external transmission (HTTP 403). |
 
 ### Human Review Study & Inter-Rater Agreement
@@ -51,20 +51,20 @@ Evaluation used a 5-point validated rubric (1=Failed, 2=Deficient, 3=Marginal, 4
 #### Cache Hit Rate Sensitivity
 | cache_hit_rate | projected_cost_usd | projected_latency_ms |
 | --- | --- | --- |
-| 0% | 0.003018 | 29.14 |
-| 20% | 0.002414 | 23.55 |
-| 50% | 0.001509 | 15.17 |
-| 80% | 0.000604 | 6.79 |
+| 0% | 0.01047 | 25.41 |
+| 20% | 0.008376 | 20.57 |
+| 50% | 0.005235 | 13.3 |
+| 80% | 0.002094 | 6.04 |
 
 #### Model Price Schedule Sensitivity
 | price_multiplier | projected_cost_usd |
 | --- | --- |
-| 0.5x | 0.001509 |
-| 1.0x | 0.003018 |
-| 1.5x | 0.004527 |
-| 2.0x | 0.006036 |
+| 0.5x | 0.005235 |
+| 1.0x | 0.01047 |
+| 1.5x | 0.015705 |
+| 2.0x | 0.02094 |
 
 ### Cache Performance (Cold vs Warm)
 - **Cold Cache Hit Rate**: `18.1%` (Inappropriate Hits: `0`)
-- **Warm Cache Hit Rate**: `68.8%` (Inappropriate Hits: `0`)
-- **Warm Cache Cost Savings**: `$0.01650`
+- **Warm Cache Hit Rate**: `71.9%` (Inappropriate Hits: `0`)
+- **Warm Cache Cost Savings**: `$0.01725`

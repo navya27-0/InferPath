@@ -104,3 +104,26 @@ jobs:
           curl -sf http://127.0.0.1:8501/_stcore/health
 
           docker compose -f docker-compose.local-demo.yml down -v
+
+  reproduction:
+    name: Full Benchmark Reproduction Check
+    runs-on: ubuntu-latest
+    needs: test-and-lint
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.11"
+
+      - name: Install dependencies from lockfile
+        run: uv sync --frozen --extra dev
+
+      - name: Run full benchmark reproduction into scratch output directories
+        run: |
+          uv run --no-sync python -m inferpath.evaluation.runner --mode simulated --split dev --repeats 3 --output-dir work/repro-dev
+          uv run --no-sync python -m inferpath.evaluation.runner --mode simulated --split test --repeats 3 --output-dir work/repro-test

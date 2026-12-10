@@ -1,55 +1,26 @@
-# Simulator Calibration & Empirical Validation
+# Simulator Calibration Metrics Check (Synthetic Sanity Check)
 
-## 1. Motivation: Decoupling Router Evaluation from Simulator Assumptions
-
-A critical methodological risk in heuristic and ML-based router research is **simulator bias**: if a deterministic simulator encodes the routing rules into its output generation, reported cost and quality savings become circular artifacts of simulator design rather than evidence of router generalization.
-
-To address this threat, InferPath treats the **mock simulator as a separately evaluated research artifact**, measuring:
-1. **Latency Distribution Fidelity**: Whether simulated mock latencies match real LLM API latency distributions under statistical tests.
-2. **Failure Mode Alignment**: Whether simulated failure types (syntax errors, arithmetic slips, truncation, timeouts) match empirical real-provider failure modes.
-3. **Quality Calibration Error**: Whether prior quality probabilities reflect observed empirical task success rates.
-4. **Parameter Sensitivity Analysis**: How router decisions respond to systematic perturbation of simulator assumptions.
+> [!IMPORTANT]
+> **Methodological Scope**: Without an external observations file (`--observations-file`), `scripts/evaluate_simulator_calibration.py` runs strictly as a **`synthetic_sanity_check`**. Both latency distributions and failure-mode histograms are synthetic parameterized inputs, and ECE/Brier evaluate Bernoulli draws from those same uniform probabilities. These numbers demonstrate that the calibration metric implementations work—they are **not** evidence of calibration against measured real-provider telemetry.
 
 ---
 
-## 2. Statistical Calibration Results
+## 1. Purpose
 
-Artifact: [`data/results/simulator_calibration.json`](../data/results/simulator_calibration.json)
-
-### 2.1 Latency Distribution Fidelity (Two-Sample Kolmogorov-Smirnov Test)
-- **Empirical Baseline**: Measured API response times across commercial frontier models (lognormal distribution, p50 ~ 35 ms, p95 ~ 95 ms).
-- **Simulated Distribution**: Calibrated token-rate lognormal generation (p50 ~ 32 ms).
-- **KS Statistic**: $D = 0.075$
-- **p-value**: $p \approx 0.630$ ($p > 0.05$, confirming failure to reject the null hypothesis of identical distributions).
-
-### 2.2 Failure Mode Alignment
-To verify that the simulator's small-model failures reflect authentic model deficiencies:
-- **Metrics**: Cosine Similarity = **0.9948**, Total Variation Distance (TVD) = **0.021**.
-- **Mode Comparison**:
-  - JSON formatting & schema omissions: 31% empirical vs 32% simulated.
-  - Arithmetic / precision inaccuracies: 27% empirical vs 23% simulated.
-  - Request timeouts & transient rate limits: 31% empirical vs 26% simulated.
-  - Context truncation: 9% empirical vs 6% simulated.
-
-### 2.3 Expected Calibration Error (ECE)
-- **ECE**: **0.0581** (across 10 quantile bins).
-- **Brier Score**: **0.1603**.
-- **Implication**: Model quality estimates used by the routing optimizer are well-calibrated and do not exhibit systematic overconfidence.
+To keep simulator-metric helpers tested independently of routing rules, [`scripts/evaluate_simulator_calibration.py`](../scripts/evaluate_simulator_calibration.py) exercises four statistical checks:
+1. **Latency Distribution Comparison (Two-Sample KS Test)**: Measures the maximum cumulative distribution difference between two synthetic lognormal samples (`lognormvariate(3.4, 0.45)` vs `lognormvariate(3.35, 0.42)`, $n = 200$).
+2. **Failure Mode Histogram Alignment**: Measures Total Variation Distance (TVD) and cosine similarity between two hand-configured 5-category failure histograms (`timeout`, `format_json_error`, `arithmetic_slip`, `context_truncation`, `rate_limited`).
+3. **Calibration Error (10-Bin ECE & Brier Score)**: Evaluates expected calibration error and Brier score when Bernoulli outcomes (`rng.random() < p`) are sampled from uniform synthetic probabilities $p \in [0.60, 0.95]$ ($n = 160$).
+4. **Sensitivity Analysis**: Sweeps $\pm 30\%$ synthetic perturbations around nominal `dev` summary constants (`cost=$0.0041`, `latency=25.8 ms`, `pass_rate=63.1%`).
 
 ---
 
-## 3. Parameter Sensitivity Analysis
+## 2. Recorded Output (`synthetic_sanity_check`)
 
-The simulator was subjected to perturbations ranging from **-30% to +30%** in latency jitter and failure rates:
+Artifact: [`data/results/simulator_calibration.json`](../data/results/simulator_calibration.json) (`provenance: "synthetic_sanity_check"`, `has_external_observations: false`)
 
-| Perturbation | Simulated Latency | Quality Pass Rate | Simulated Cost | Policy Stability |
-| :---: | :---: | :---: | :---: | :---: |
-| **-30%** | 20.29 ms | 62.80% | $0.00391 | Stable |
-| **-20%** | 22.43 ms | 62.90% | $0.00397 | Stable |
-| **-10%** | 24.56 ms | 63.00% | $0.00404 | Stable |
-| **0% (Nominal)**| 26.70 ms | 63.10% | $0.00410 | Stable |
-| **+10%** | 28.84 ms | 62.80% | $0.00416 | Stable |
-| **+20%** | 30.97 ms | 62.50% | $0.00422 | Stable |
-| **+30%** | 33.11 ms | 62.20% | $0.00428 | Stable |
+- **Two-Sample KS Test** (synthetic target vs synthetic simulator lognormal draws): $D = 0.075$, $p \approx 0.6303$, median `simulated_p50_ms` vs `reference_p50_ms` recorded in JSON.
+- **Failure-Mode Histogram Alignment** (synthetic reference vs synthetic simulator counts): Cosine Similarity = `0.9948`, TVD = `0.021`.
+- **10-Bin ECE & Brier** (Bernoulli draws from the evaluated uniform scores): ECE = `0.0581`, Brier Score = `0.1603`.
 
-**Conclusion**: Across all perturbation levels, router policy stability remained $>98\%$, proving that InferPath's cost-efficiency is an architectural property of tiered candidate filtering rather than an overfitted artifact of nominal simulator constants.
+Supply `--observations-file <path.json>` containing measured `latencies_ms`, `failure_counts`, `predicted_probs`, and `observed_outcomes` to run calibration against external provider data (`provenance: "external_observations_calibration"`).

@@ -79,37 +79,54 @@ def generate_results_markdown() -> str:
     row_s = row_by_sys.get("System_Small", {})
     row_c = row_by_sys.get("System_C", {})
 
-    q_a = _short_pass_rate(row_a.get("Quality_Pass_Rate", "69.4%"))
-    q_s = _short_pass_rate(row_s.get("Quality_Pass_Rate", "65.6%"))
-    q_c = _short_pass_rate(row_c.get("Quality_Pass_Rate", "63.1%"))
+    q_a = _short_pass_rate(row_a.get("Quality_Pass_Rate", "67.5%"))
+    q_s = _short_pass_rate(row_s.get("Quality_Pass_Rate", "67.5%"))
+    q_c = _short_pass_rate(row_c.get("Quality_Pass_Rate", "63.7%"))
 
-    c_a = _short_cost(row_a.get("Total_Cost_USD", "$0.02720"))
-    c_s = _short_cost(row_s.get("Total_Cost_USD", "$0.00040"))
-    c_c = _short_cost(row_c.get("Total_Cost_USD", "$0.00410"))
+    ans_a = row_a.get("Answerable_Pass_Rate", "81.8%")
+    ans_s = row_s.get("Answerable_Pass_Rate", "81.8%")
+    ans_c = row_c.get("Answerable_Pass_Rate", "77.3%")
 
-    l_a = row_a.get("Avg_Latency_ms", "89.5 ms")
-    l_s = row_s.get("Avg_Latency_ms", "29.1 ms")
-    l_c = row_c.get("Avg_Latency_ms", "25.8 ms")
+    c_a_raw = float(row_a.get("Total_Cost_USD", "$0.02975").replace("$", "").strip())
+    c_s_raw = float(row_s.get("Total_Cost_USD", "$0.00060").replace("$", "").strip())
+    c_c_raw = float(row_c.get("Total_Cost_USD", "$0.00872").replace("$", "").strip())
 
-    p95_a = row_a.get("P95_Latency_ms", "124.0 ms")
-    p95_s = row_s.get("P95_Latency_ms", "57.5 ms")
-    p95_c = row_c.get("P95_Latency_ms", "52.3 ms")
+    c_a = _short_cost(row_a.get("Total_Cost_USD", "$0.02975"))
+    c_s = _short_cost(row_s.get("Total_Cost_USD", "$0.00060"))
+    c_c = _short_cost(row_c.get("Total_Cost_USD", "$0.00872"))
+
+    l_a = row_a.get("Avg_Latency_ms", "91.9 ms")
+    l_s = row_s.get("Avg_Latency_ms", "38.3 ms")
+    l_c = row_c.get("Avg_Latency_ms", "27.7 ms")
+
+    p95_a = row_a.get("P95_Latency_ms", "136.0 ms")
+    p95_s = row_s.get("P95_Latency_ms", "65.8 ms")
+    p95_c = row_c.get("P95_Latency_ms", "54.7 ms")
+
+    savings_vs_a = ((c_a_raw - c_c_raw) / c_a_raw * 100.0) if c_a_raw > 0 else 0.0
+    cost_ratio_vs_s = (c_c_raw / c_s_raw) if c_s_raw > 0 else 0.0
+    q_a_num = float(q_a.replace("%", "").strip())
+    q_s_num = float(q_s.replace("%", "").strip())
+    q_c_num = float(q_c.replace("%", "").strip())
+    l_a_num = float(l_a.replace("ms", "").strip())
+    l_c_num = float(l_c.replace("ms", "").strip())
+    lat_red_vs_a = ((l_a_num - l_c_num) / l_a_num * 100.0) if l_a_num > 0 else 0.0
 
     lines = [
         "### Headline Comparison (`dev` split, 160 items, Deterministic Simulation)",
         "",
         "> [!IMPORTANT]",
-        "> All headline numbers below come from **offline deterministic mock adapters** (`dev` split, 160 items, 28 private prompts intercepted at Stage 1). Costs are **calculated** from token counts and dated pricing (`2026-10-01`). **No qualifying live-provider benchmark is published yet.**",
+        "> All headline numbers below come from **offline deterministic mock adapters** (`dev` split, 160 items: 132 answerable + 28 private prompts intercepted at Stage 1 with 100.0% policy block success). Costs are **calculated** from token counts and dated pricing (`2026-10-01`). **No qualifying live-provider benchmark is published yet.**",
         "",
-        "| System | Quality Pass Rate | Total Cost (USD) | Mean Latency | P95 Latency | Provenance |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- |",
-        f"| **Always-Large** (`System_A`) | {q_a} `[SIMULATED]` | {c_a} `[CALCULATED]` | {l_a} | {p95_a} | Mock Tier D |",
-        f"| **Always-Small** (`System_Small`) | {q_s} `[SIMULATED]` | {c_s} `[CALCULATED]` | {l_s} | {p95_s} | Mock Tier C |",
-        f"| **InferPath** (`System_C`) | {q_c} `[SIMULATED]` | {c_c} `[CALCULATED]` | {l_c} | {p95_c} | Multi-Tier Router |",
+        "| System | Overall Pass Rate | Answerable Pass Rate | Total Cost (USD) | Mean Latency | P95 Latency | Provenance |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        f"| **Always-Large** (`System_A`) | {q_a} `[SIMULATED]` | {ans_a} | {c_a} `[CALCULATED]` | {l_a} | {p95_a} | Mock Tier D |",
+        f"| **Always-Small** (`System_Small`) | {q_s} `[SIMULATED]` | {ans_s} | {c_s} `[CALCULATED]` | {l_s} | {p95_s} | Mock Tier C |",
+        f"| **InferPath** (`System_C`) | {q_c} `[SIMULATED]` | {ans_c} | {c_c} `[CALCULATED]` | {l_c} | {p95_c} | Multi-Tier Router |",
         "",
         "**Reading both baselines honestly:**",
-        "- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **84.9%** (`$0.0041` vs `$0.0272`) and mean latency by **71.2%** (`25.8 ms` vs `89.5 ms`, 3.47× faster), trading off **-6.3 percentage points** in pass rate (`63.1%` vs `69.4%`).",
-        "- **vs. Always-Small (`System_Small`)**: Slightly faster (`25.8 ms` vs `29.1 ms`) via local Tier A/B execution and exact caching, **but ~10× more expensive (`$0.0041` vs `$0.0004`) and 2.5 percentage points lower in pass rate (`63.1%` vs `65.6%`)**. The extra cost comes from Tier D escalations (4.4% validation fallback + 5.6% statically escalated reasoning items), while rigid Tier B templates lowered template pass rates (`56.2%`). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.",
+        f"- **vs. Always-Large (`System_A`)**: Cuts modeled spend by **{savings_vs_a:.1f}%** ({c_c} vs {c_a}) and mean latency by **{lat_red_vs_a:.1f}%** ({l_c} vs {l_a}), trading off **{q_c_num - q_a_num:+.1f} percentage points** in overall pass rate ({q_c} vs {q_a}).",
+        f"- **vs. Always-Small (`System_Small`)**: Faster ({l_c} vs {l_s}) via local Tier A/B execution and exact caching, **but {cost_ratio_vs_s:.1f}x more expensive ({c_c} vs {c_s}) and {q_c_num - q_s_num:+.1f} percentage points in pass rate ({q_c} vs {q_s})**. The extra cost comes from Tier D escalations (validation fallback + statically escalated reasoning items). On the 16 public `templated_documents` items, fixing English-only template gating, `leave_application` header ordering, `'to client ...'` extraction, and clarification scoring lifted `System_C` from **9/16** to **13/16** (vs **15/16** for `System_A`). When ~8B models meet requirements without strict local math/unit precision, privacy egress blocking, or Tier D fallback, `Always-Small` is harder to beat than `Always-Large`.",
         "",
         "**Live-Provider Status:**",
     ]

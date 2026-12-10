@@ -28,6 +28,12 @@ def parse_quality(q_str: str) -> float:
     return float(q_str.split("%")[0].strip())
 
 
+def parse_ci(ci_str: str) -> tuple[float, float]:
+    # "[55.0%, 78.1%]" -> (55.0, 78.1)
+    cleaned = ci_str.strip("[]").split(",")
+    return float(cleaned[0].replace("%", "").strip()), float(cleaned[1].replace("%", "").strip())
+
+
 def generate_pareto_plot():
     if not SUMMARY_PATH.exists():
         raise FileNotFoundError(f"Missing summary file at {SUMMARY_PATH}")
@@ -36,6 +42,7 @@ def generate_pareto_plot():
         data = json.load(f)
 
     rows = data.get("table_rows", [])
+    n_items = 160
 
     systems_data = {}
     for r in rows:
@@ -43,7 +50,17 @@ def generate_pareto_plot():
         cost = parse_cost(r["Total_Cost_USD"])
         lat = parse_latency(r["Avg_Latency_ms"])
         qual = parse_quality(r["Quality_Pass_Rate"])
-        systems_data[name] = {"cost": cost * 1000, "latency": lat, "quality": qual}
+        passed_count = max(1.0, (qual / 100.0) * n_items)
+        cost_per_success = cost / passed_count
+        ci_lo, ci_hi = parse_ci(r.get("Quality_95_CI", f"[{qual}%, {qual}%]"))
+        systems_data[name] = {
+            "cost": cost * 1000,
+            "cost_per_success": cost_per_success * 1000,  # mUSD per successful answer
+            "latency": lat,
+            "quality": qual,
+            "err_lo": max(0.0, qual - ci_lo),
+            "err_hi": max(0.0, ci_hi - qual),
+        }
 
     # Style configuration
     plt.style.use(
@@ -91,17 +108,33 @@ def generate_pareto_plot():
         },
     }
 
-    # 1. Plot Left Panel: Cost vs Quality
-    ax1.set_title("Cost vs. Quality Pareto Trade-Off", fontsize=13, fontweight="bold", pad=12)
-    ax1.set_xlabel("Total Cost (USD per 1,000 queries)", fontsize=11, fontweight="semibold")
-    ax1.set_ylabel("Quality Pass Rate (% on Dev Split)", fontsize=11, fontweight="semibold")
+    # 1. Plot Left Panel: Cost per Successful Answer vs Quality
+    ax1.set_title(
+        "Cost per Successful Answer vs. Pass Rate [SIMULATED]",
+        fontsize=12.5,
+        fontweight="bold",
+        pad=12,
+    )
+    ax1.set_xlabel("Cost per Successful Answer (mUSD)", fontsize=11, fontweight="semibold")
+    ax1.set_ylabel("Quality Pass Rate (% on Dev Split, 95% CI)", fontsize=11, fontweight="semibold")
 
     # Plot points
     for name, s in style_map.items():
         if name in systems_data:
             pt = systems_data[name]
+            ax1.errorbar(
+                pt["cost_per_success"],
+                pt["quality"],
+                yerr=[[pt["err_lo"]], [pt["err_hi"]]],
+                fmt="none",
+                ecolor=s["color"],
+                alpha=0.35,
+                elinewidth=1.4,
+                capsize=3,
+                zorder=4,
+            )
             ax1.scatter(
-                pt["cost"],
+                pt["cost_per_success"],
                 pt["quality"],
                 color=s["color"],
                 marker=s["marker"],
@@ -119,7 +152,7 @@ def generate_pareto_plot():
                 offset_y = -0.9
             ax1.annotate(
                 name,
-                (pt["cost"], pt["quality"]),
+                (pt["cost_per_success"], pt["quality"]),
                 textcoords="offset points",
                 xytext=(8, offset_y * 10),
                 fontsize=9,
@@ -129,10 +162,10 @@ def generate_pareto_plot():
 
     # Draw Pareto Frontier curve: Oracle -> Small -> System C -> System A
     frontier_x = [
-        systems_data["System_Oracle"]["cost"],
-        systems_data["System_Small"]["cost"],
-        systems_data["System_C"]["cost"],
-        systems_data["System_A"]["cost"],
+        systems_data["System_Oracle"]["cost_per_success"],
+        systems_data["System_Small"]["cost_per_success"],
+        systems_data["System_C"]["cost_per_success"],
+        systems_data["System_A"]["cost_per_success"],
     ]
     frontier_y = [
         systems_data["System_Oracle"]["quality"],
@@ -158,12 +191,17 @@ def generate_pareto_plot():
         px, py, min(py) - 2, color="#2c3e50", alpha=0.06, label="Feasible Trade-off Space"
     )
 
-    ax1.set_ylim(61.5, 71.5)
+    ax1.set_ylim(50.0, 82.0)
     ax1.grid(True, linestyle=":", alpha=0.6)
     ax1.legend(loc="lower right", fontsize=8.5, frameon=True, shadow=False)
 
     # 2. Plot Right Panel: Latency vs Quality
-    ax2.set_title("Latency vs. Quality Pareto Trade-Off", fontsize=13, fontweight="bold", pad=12)
+    ax2.set_title(
+        "Mean Latency vs. Pass Rate [SIMULATED]",
+        fontsize=12.5,
+        fontweight="bold",
+        pad=12,
+    )
     ax2.set_xlabel("Mean End-to-End Latency (ms)", fontsize=11, fontweight="semibold")
     ax2.set_ylabel("Quality Pass Rate (% on Dev Split)", fontsize=11, fontweight="semibold")
 
@@ -216,13 +254,13 @@ def generate_pareto_plot():
     )
     ax2.fill_between(lx, ly, min(ly) - 2, color="#2c3e50", alpha=0.06)
 
-    ax2.set_ylim(61.5, 71.5)
+    ax2.set_ylim(50.0, 82.0)
     ax2.grid(True, linestyle=":", alpha=0.6)
     ax2.legend(loc="lower right", fontsize=8.5, frameon=True, shadow=False)
 
     plt.suptitle(
-        "InferPath Multi-Strategy Pareto Efficiency Frontiers (Dev Split, N=160, 3 Repeats)",
-        fontsize=15,
+        "InferPath Policy Trade-Offs (Simulated Mode, Dev Split N=160, 3 Repeats, 95% Bootstrap CI)",
+        fontsize=14,
         fontweight="bold",
         y=1.02,
     )
