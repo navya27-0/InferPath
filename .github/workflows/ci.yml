@@ -127,3 +127,15 @@ jobs:
         run: |
           uv run --no-sync python -m inferpath.evaluation.runner --mode simulated --split dev --repeats 3 --output-dir work/repro-dev
           uv run --no-sync python -m inferpath.evaluation.runner --mode simulated --split test --repeats 3 --output-dir work/repro-test
+
+      - name: Verify deterministic counts match published summaries
+        run: |
+          uv run --no-sync python -c "
+          import json
+          fields = ['System', 'Quality_Pass_Rate', 'Answerable_Pass_Rate', 'Restricted_Policy_Success', 'Total_Cost_USD', 'Cost_Reduction_vs_A', 'Cache_Hit_Rate', 'Fallback_Rate', 'Missing_Observations']
+          for pub, rep in [('data/results/simulated/benchmark_summary.json', 'work/repro-dev/benchmark_summary.json'), ('data/results/simulated_test/benchmark_summary.json', 'work/repro-test/benchmark_summary.json')]:
+              p_rows = {r['System']: {k: r[k] for k in fields} for r in json.load(open(pub))['table_rows']}
+              r_rows = {r['System']: {k: r[k] for k in fields} for r in json.load(open(rep))['table_rows']}
+              assert p_rows == r_rows, f'Mismatch between {pub} and {rep}: {p_rows} != {r_rows}'
+          print('Deterministic benchmark counts match published dev and test summaries.')
+          "

@@ -13,77 +13,10 @@ This report evaluates **InferPath**, a resource-aware AI inference router design
 
 The evaluation rigorously tests five candidate routing architectures (**System A: Always-Large**, **System Small: Always-Small**, **System B: Cache + Rules + Large**, **System C: Constraint-Aware InferPath**, and **System Learned: ML Classifier**) alongside five ablation variants on a standardized 320-prompt benchmark dataset partitioned strictly by semantic `task_family_id` to eliminate data leakage.
 
+<!-- EVAL_SUMMARY_START -->
 ### Key Empirical Findings
-
-1. **Inference Cost**: InferPath (System C) achieved an **84.9% cost reduction** compared to the Large-Model Baseline (System A) ($0.00410 vs $0.02720 per batch), and a **79.5% cost reduction** compared to the Cache + Rules + Large baseline (System B) ($0.00410 vs $0.02000).
-2. **Quality & Privacy Enforcement Scope**: System C achieved a **63.1% quality pass rate** on the overall dev dataset, and **76.5%** on public items. The remaining 17.5% of items are caller-declared internal or confidential queries intentionally intercepted before external dispatch by Stage 1 privacy rules (HTTP 403 Privacy Violation), ensuring zero external transmission of declared private inputs (pattern-based DLP acts only as a backup layer on public prompts; see [`docs/privacy_evaluation.md`](privacy_evaluation.md)).
-3. **Latency**: System C delivered a **71.2% reduction in mean latency** (from 89.5 ms to 25.8 ms, equivalent to a 3.47× speedup) compared to System A, and beat **System Small** slightly in latency (25.8 ms vs 26.6–29.1 ms), while costing roughly 10× more than Always-Small ($0.00410 vs $0.00040) due to Tier D escalations.
-4. **Environmental Footprint**: Under explicit datacenter energy and water boundaries, System C reduced estimated electricity consumption by **84.2%** (1.862 Wh vs 11.811 Wh) and estimated operational water footprint by **84.2%** (4.468 mL vs 28.347 mL) relative to System A.
-5. **Learned vs. Constraint Routing**: While the machine-learned router (`System_Learned`) acts as a proof-of-concept classifier evaluated on a synthetic calibration corpus, the constraint-aware router (`System_C`) filters candidate tiers deterministically against budget ($B_{\max}$), latency ($L_{\max}$), and tier quality priors ($\hat{Q}(t) \ge Q_{\min}$), paired with post-execution structural validators (`validation_passed`). Passing these checks does not prove an individual answer meets a numeric semantic quality score.
-
----
-
-## 2. The Four Core Research Questions
-
-### RQ1: Does InferPath Work as an Autonomous Multi-Tier Router?
-
-**Verdict: YES.**
-- **Route Distribution**: Requests were distributed appropriately across Deterministic Rules (Tier A), Structured Templates (Tier B), Small Model (Tier C), and Large Model (Tier D).
-- **Privacy Enforcement**: 100% of confidential and internal requests were intercepted before reaching external model adapters (`privacy_violations = 0`).
-- **Cache Engine**: The canonical hash cache achieved a **16.2% overall hit rate on cold runs** (20.3% eligible-only) and a **66.2% overall hit rate on warm runs** (82.8% eligible-only), with **zero inappropriate hits** across all runs.
-- **Bounded Fallback**: One-level fallback (Tier C $\to$ Tier D) successfully triggered on 4.4% of requests when output validation failed, rescuing degraded candidate outputs.
-
-### RQ2: Is InferPath Measurably Cheaper Than Conventional Routing?
-
-**Verdict: YES.**
-- System C achieved an **84.9% cost reduction** relative to System A ($0.00410 vs $0.02720) and a **79.5% reduction** relative to System B ($0.00410 vs $0.02000).
-- The cost effect size against System C for System A was **$d = -0.63$ (large effect size)** via Cliff's delta.
-- The ablation study demonstrated that disabling the small model (`ablation_no_small_model`) caused cost to surge by **350%** ($0.01840 vs $0.00410), proving that Tier C is the primary economic driver of InferPath.
-- Average cost regret across the benchmark was **$0.000000** for System C, with **5.6% over-escalation** and **1.9% under-escalation**.
-
-### RQ3: Is Output Quality and Correctness Maintained?
-
-**Verdict: NO (Research Trade-Off Identified).**
-- **Human Review Studies & Agreement**:
-  - *Measured Dual-Annotator Empirical Study (30 items, 60 candidate pairs, 120 reviews)*: Quadratic-weighted Cohen's $\kappa_w = 0.8594$ `[MEASURED]`, establishing strong inter-rater consensus ($\kappa_w \ge 0.80$) with a mean score of $3.842$ (95% bootstrap CI: `[3.717, 3.975]`). Detailed in [`docs/human_evaluation_study.md`](human_evaluation_study.md).
-  - *Simulated Multi-Annotator Calibration Study (120 items across 18 categories)*: Synthetic multi-rater simulation stress-testing arbitration triggers (2.5% trigger rate) and judge alignment ($\kappa_w = 0.4721$) under controlled noise (`[SIMULATED STUDY]`).
-
-### RQ4: Is InferPath Environmentally More Sustainable?
-
-**Verdict: YES.**
-- Operational datacenter compute energy decreased from **11.811 Wh (System A)** to **1.862 Wh (System C)**.
-- Total operational water consumption decreased from **28.347 mL (System A)** to **4.468 mL (System C)**.
-- Water consumption is reported with separate accounting for direct evaporative cooling water (WUE) and indirect power generation water footprint.
-
----
-
-- **Simulated vs. Empirical Scope**: `dev` and `test` headline tables below reflect deterministic simulated runs (`N=160` per split, 3 repeats). `Answerable_Pass_Rate` isolates the 132 public/answerable `dev` items from the 28 restricted privacy items (`100.0%` Stage-1 policy block success).
-- **Template Gap Analysis (`templated_documents`, 16 public `dev` items)**: Before fixes, `System_C` passed **9/16** vs **15/16** for `System_A`. Gating English-only templates (`lang == "en"`), adding `Employee:` before dates in `leave_application.j2`, supporting `'to client ...'` recipient extraction, and crediting legitimate missing-field clarifications lifted `System_C` to **13/16** (+4 items). Three failures remain (`item_0049` and `item_0051` require `sender_name` by design; `item_0056` fails `FormatValidator` JSON checks).
-- **Outcome-Trained Learned Router (Dev Family-Split)**: Training a regularized logistic regression on dev `OracleEvaluator` prompt-tier outcomes with zero `task_family_id` overlap (`scripts/evaluate_learned_router.py`) yields `val Brier = 0.1953` vs `0.1634` for a historical tier-rate baseline (frozen threshold `0.45`; see [`docs/img/learned_router_calibration.png`](img/learned_router_calibration.png)).
-
-![Pareto Trade-Offs (Simulated Dev Split)](img/pareto_frontier.png)
-![Outcome-Trained Learned Router Calibration](img/learned_router_calibration.png)
-
-## 3. Benchmark Summary Table
-
-The results below were generated by the automated benchmark runner (`src/inferpath/evaluation/runner.py`) across 3 independent evaluation runs per system on the 160-item dev split.
-
-> [!NOTE]
-> **Simulated Workload & Reproducibility Notice**: Results are evaluated under reproducible offline simulated workloads using deterministic mock adapters. The `± 0.00%` standard deviation demonstrates deterministic pipeline and harness reproducibility across trials, not natural LLM variance.
-
-| System | Quality_Pass_Rate | Quality_95_CI | Total_Cost_USD | Cost_Reduction_vs_A | Avg_Latency_ms | P95_Latency_ms | Cache_Hit_Rate | Fallback_Rate | Avg_Cost_Regret | Over_Escalation | Under_Escalation | Energy_Wh | Water_mL | Cost_Effect_vs_C | Missing_Observations |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| System_A | 69.4% ± 0.00% | [56.2%, 80.0%] | $0.02720 | 0.1% | 89.5 ms | 124.0 ms | 0.0% | 0.0% | $0.000200 | 65.6% | 0.0% | 11.811 Wh | 28.347 mL | d=-0.63 (large) | 0 |
-| System_Small | 65.6% ± 0.00% | [53.8%, 75.6%] | $0.00040 | 98.5% | 26.6 ms | 46.9 ms | 18.1% | 0.0% | $0.000000 | 0.0% | 0.0% | 0.626 Wh | 1.501 mL | d=-0.02 (negligible) | 0 |
-| System_B | 69.4% ± 0.00% | [56.2%, 80.0%] | $0.02000 | 26.5% | 67.2 ms | 122.5 ms | 16.9% | 0.0% | $0.000100 | 62.5% | 0.0% | 8.583 Wh | 20.600 mL | d=-0.33 (small) | 0 |
-| System_C | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.00410 | 84.9% | 25.8 ms | 52.3 ms | 16.2% | 4.4% | $0.000000 | 5.6% | 1.9% | 1.862 Wh | 4.468 mL | d=0.00 (negligible) | 0 |
-| System_Learned | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.00430 | 84.2% | 62.3 ms | 150.3 ms | 16.2% | 4.4% | $0.000000 | 10.6% | 1.9% | 2.369 Wh | 5.686 mL | d=-0.01 (negligible) | 0 |
-| System_Oracle | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.00040 | 98.5% | 28.6 ms | 58.9 ms | 16.2% | 0.0% | $0.000000 | 0.0% | 1.9% | 0.572 Wh | 1.373 mL | d=0.04 (negligible) | 0 |
-| ablation_no_templates | 66.2% ± 0.00% | [54.4%, 76.2%] | $0.00410 | 84.9% | 33.1 ms | 65.1 ms | 16.9% | 4.4% | $0.000000 | 5.6% | 0.0% | 1.903 Wh | 4.566 mL | d=-0.04 (negligible) | 0 |
-| ablation_no_small_model | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.01840 | 32.4% | 29.2 ms | 61.0 ms | 16.2% | 0.0% | $0.000100 | 57.5% | 1.9% | 8.011 Wh | 19.227 mL | d=-0.27 (small) | 0 |
-| ablation_no_fallback | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.00290 | 89.3% | 32.6 ms | 59.5 ms | 16.2% | 0.0% | $0.000000 | 5.6% | 1.9% | 1.424 Wh | 3.418 mL | d=0.03 (negligible) | 0 |
-| ablation_no_cache | 63.1% ± 0.00% | [51.2%, 73.8%] | $0.00410 | 84.9% | 30.2 ms | 65.1 ms | 16.2% | 4.4% | $0.000000 | 5.6% | 1.9% | 1.862 Wh | 4.468 mL | d=0.00 (negligible) | 0 |
-| ablation_no_validation | 66.2% ± 0.00% | [53.8%, 76.9%] | $0.00290 | 89.3% | 24.8 ms | 43.7 ms | 16.2% | 0.0% | $0.000000 | 5.6% | 1.9% | 1.424 Wh | 3.418 mL | d=0.03 (negligible) | 0 |
+(Auto-generated by `scripts/update_readme_results.py` from `data/results/simulated/benchmark_summary.json` and `data/results/simulated_test/benchmark_summary.json`.)
+<!-- EVAL_SUMMARY_END -->
 
 ### 3.1 Per-Task-Family Performance Breakdown (`dev` split)
 

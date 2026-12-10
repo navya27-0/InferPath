@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+from typing import Any
+
 from inferpath.config.settings import PricingTable, RoutingSettings
 from inferpath.router.router import RuleBasedRouter
 from inferpath.router.strategies import (
@@ -14,10 +17,12 @@ from inferpath.router.strategies import (
     LatencyOnlyRouter,
     LearnedRouter,
     OracleRouter,
+    OutcomeTrainedLearnedRouter,
     PromptLengthRouter,
     QualityOnlyRouter,
     RandomConstrainedRouter,
     SemanticSimilarityRouter,
+    train_and_evaluate_outcome_router,
 )
 from inferpath.security.privacy import PrivacyPolicyEnforcer
 from inferpath.telemetry.experiment_logger import ExperimentLogger
@@ -37,6 +42,9 @@ STRATEGY_ALIASES: dict[str, str] = {
     "system_learned": "system_learned",
     "learned": "system_learned",
     "router_learned": "system_learned",
+    "system_outcome_learned": "system_outcome_learned",
+    "outcome_learned": "system_outcome_learned",
+    "router_outcome_learned": "system_outcome_learned",
     "system_oracle": "system_oracle",
     "oracle": "system_oracle",
     "router_oracle": "system_oracle",
@@ -74,6 +82,19 @@ def normalize_strategy_name(strategy: str | None) -> str:
     return STRATEGY_ALIASES[raw]
 
 
+@functools.lru_cache(maxsize=1)
+def _get_outcome_learned_artifacts() -> tuple[Any, float, dict[str, float]]:
+    """Trains OutcomeTrainedLearnedRouter once on dev-split OracleEvaluator outcomes."""
+    from inferpath.evaluation.dataset import load_pilot_dataset
+    from inferpath.evaluation.oracle import build_outcome_training_rows
+
+    dataset = load_pilot_dataset()
+    dev_items = dataset.get_split("dev")
+    eligible_rows, _ = build_outcome_training_rows(dev_items, q_min=0.70)
+    trained, _ = train_and_evaluate_outcome_router(eligible_rows, val_fraction=0.25, seed=42)
+    return trained._model, trained.threshold, trained.tier_pass_rates
+
+
 def build_router_for_strategy(
     strategy: str | None = None,
     routing_settings: RoutingSettings | None = None,
@@ -98,6 +119,15 @@ def build_router_for_strategy(
         return canonical, AlwaysSmallRouter(pricing_table=pricing_table, **kwargs)
     if canonical == "system_learned":
         return canonical, LearnedRouter(pricing_table=pricing_table, **kwargs)
+    if canonical == "system_outcome_learned":
+        model, threshold, tier_rates = _get_outcome_learned_artifacts()
+        return canonical, OutcomeTrainedLearnedRouter(
+            model=model,
+            threshold=threshold,
+            tier_pass_rates=tier_rates,
+            routing_settings=routing_settings,
+            pricing_table=pricing_table,
+        )
     if canonical == "system_oracle":
         return canonical, OracleRouter(pricing_table=pricing_table, **kwargs)
     if canonical == "random_constrained":

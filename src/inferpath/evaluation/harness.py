@@ -229,6 +229,11 @@ class ExperimentHarness:
             settings.routing.enable_fallback = True
             validator = create_default_validator()
             routing_strategy = "system_learned"
+        elif system_id in ("System_Outcome_Learned", "router_outcome_learned"):
+            settings.routing.enable_cache = True
+            settings.routing.enable_fallback = True
+            validator = create_default_validator()
+            routing_strategy = "system_outcome_learned"
         elif system_id in ("System_Small", "router_always_small"):
             settings.routing.enable_cache = False
             settings.routing.enable_fallback = False

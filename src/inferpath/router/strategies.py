@@ -2066,9 +2066,25 @@ def train_and_evaluate_outcome_router(
         for item_rows in val_by_item.values():
             passing = [x for x in item_rows if x[1] >= thresh]
             if passing:
-                chosen_row, _ = min(passing, key=lambda x: (float(x[0]["cost_usd"]), -x[1]))
+                chosen_row, _ = min(
+                    passing,
+                    key=lambda x: (
+                        OutcomeTrainedLearnedRouter.TIER_ESTIMATED_COST[
+                            RouteTier(str(x[0]["tier"]))
+                        ],
+                        -x[1],
+                    ),
+                )
             else:
-                chosen_row, _ = max(item_rows, key=lambda x: (x[1], -float(x[0]["cost_usd"])))
+                chosen_row, _ = max(
+                    item_rows,
+                    key=lambda x: (
+                        x[1],
+                        -OutcomeTrainedLearnedRouter.TIER_ESTIMATED_COST[
+                            RouteTier(str(x[0]["tier"]))
+                        ],
+                    ),
+                )
             if chosen_row["passed"]:
                 pass_count += 1
             total_cost += float(chosen_row["cost_usd"])

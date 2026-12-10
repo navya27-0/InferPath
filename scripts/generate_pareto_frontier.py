@@ -100,6 +100,12 @@ def generate_pareto_plot():
             "label": "System Learned (RandomForest)",
             "size": 120,
         },
+        "System_Outcome_Learned": {
+            "color": "#e67e22",
+            "marker": "X",
+            "label": "System Outcome Learned (LogReg)",
+            "size": 130,
+        },
         "System_Oracle": {
             "color": "#1abc9c",
             "marker": "o",
@@ -150,6 +156,8 @@ def generate_pareto_plot():
                 offset_y = 0.5
             elif name == "System_Learned":
                 offset_y = -0.9
+            elif name == "System_Outcome_Learned":
+                offset_y = 0.7
             ax1.annotate(
                 name,
                 (pt["cost_per_success"], pt["quality"]),
@@ -224,6 +232,8 @@ def generate_pareto_plot():
                 offset_y = 0.5
             elif name == "System_Learned":
                 offset_y = -0.9
+            elif name == "System_Outcome_Learned":
+                offset_y = 0.7
             ax2.annotate(
                 name,
                 (pt["latency"], pt["quality"]),

@@ -73,6 +73,7 @@ def run_full_benchmark_suite(
         "System_C",  # Full InferPath (Constraint-aware)
         "System_Learned",  # Supervised ML router
         "System_Oracle",  # Theoretical ex-post Pareto optimal lower bound
+        "System_Outcome_Learned",  # Dev family-split logistic regression router
         "ablation_no_templates",
         "ablation_no_small_model",
         "ablation_no_fallback",
