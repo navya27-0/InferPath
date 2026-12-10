@@ -122,22 +122,17 @@ def save_registry(registry: ConfigRegistry, registry_path: Path | None = None) -
         json.dump(registry.model_dump(mode="json"), f, indent=2, ensure_ascii=False)
 
 
-def register_frozen_config(
+def build_config_core(
     q_min: float = 0.70,
     dataset_path: Path | None = None,
-    registry_path: Path | None = None,
-    description: str = "",
-    force: bool = False,
-) -> FrozenExperimentConfig:
-    """Computes and registers the frozen test experiment configuration hash."""
-    from datetime import UTC, datetime
-
+    small_model_id: str = "google/gemini-2.5-flash",
+    large_model_id: str = "anthropic/claude-3.7-sonnet",
+) -> tuple[dict[str, Any], str, str]:
+    """Builds the canonical configuration dictionary, its content hash, and dataset SHA-256."""
     from inferpath.evaluation.dataset import load_pilot_dataset
 
     ds = load_pilot_dataset(dataset_path)
     ds_hash = ds.compute_sha256()
-    commit = get_git_commit()
-
     config_core = {
         "q_min": q_min,
         "dataset_version": ds.version,
@@ -146,23 +141,78 @@ def register_frozen_config(
         "carbon_config_date": "2026-10-01",
         "cache_policy_version": "1.0.0",
         "rubric_version": "1.0.0",
-        "small_model_id": "google/gemini-2.5-flash",
-        "large_model_id": "anthropic/claude-3.7-sonnet",
+        "small_model_id": small_model_id,
+        "large_model_id": large_model_id,
     }
-    cfg_hash = compute_config_hash(config_core)
+    return config_core, compute_config_hash(config_core), ds_hash
+
+
+def resolve_frozen_config(
+    q_min: float = 0.70,
+    dataset_path: Path | None = None,
+    registry_path: Path | None = None,
+    small_model_id: str = "google/gemini-2.5-flash",
+    large_model_id: str = "anthropic/claude-3.7-sonnet",
+    register_if_missing: bool = False,
+) -> tuple[FrozenExperimentConfig | None, str, bool]:
+    """Resolves a frozen config by exact content hash.
+
+    Returns (config_or_none, expected_hash, is_matched).
+    """
+    _, expected_hash, _ = build_config_core(
+        q_min=q_min,
+        dataset_path=dataset_path,
+        small_model_id=small_model_id,
+        large_model_id=large_model_id,
+    )
+    registry = load_registry(registry_path=registry_path)
+    existing = registry.registered_configs.get(expected_hash)
+    if existing is not None:
+        return existing, expected_hash, True
+    if register_if_missing:
+        cfg = register_frozen_config(
+            q_min=q_min,
+            dataset_path=dataset_path,
+            registry_path=registry_path,
+            small_model_id=small_model_id,
+            large_model_id=large_model_id,
+        )
+        return cfg, expected_hash, True
+    return None, expected_hash, False
+
+
+def register_frozen_config(
+    q_min: float = 0.70,
+    dataset_path: Path | None = None,
+    registry_path: Path | None = None,
+    description: str = "",
+    force: bool = False,
+    small_model_id: str = "google/gemini-2.5-flash",
+    large_model_id: str = "anthropic/claude-3.7-sonnet",
+) -> FrozenExperimentConfig:
+    """Computes and registers the frozen test experiment configuration hash."""
+    from datetime import UTC, datetime
+
+    config_core, cfg_hash, ds_hash = build_config_core(
+        q_min=q_min,
+        dataset_path=dataset_path,
+        small_model_id=small_model_id,
+        large_model_id=large_model_id,
+    )
+    commit = get_git_commit()
 
     frozen_cfg = FrozenExperimentConfig(
         config_version="1.0.0",
         config_hash=cfg_hash,
         q_min=q_min,
-        dataset_version=ds.version,
+        dataset_version=str(config_core["dataset_version"]),
         dataset_sha256=ds_hash,
         price_table_date="2026-10-01",
         carbon_config_date="2026-10-01",
         cache_policy_version="1.0.0",
         rubric_version="1.0.0",
-        small_model_id="google/gemini-2.5-flash",
-        large_model_id="anthropic/claude-3.7-sonnet",
+        small_model_id=small_model_id,
+        large_model_id=large_model_id,
         registered_at=datetime.now(UTC).isoformat(),
         registered_commit=commit,
     )

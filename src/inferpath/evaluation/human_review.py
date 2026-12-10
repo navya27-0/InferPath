@@ -344,9 +344,11 @@ def generate_blind_human_review_csv(
         "required_criteria",
         "candidate_a_text",
         "candidate_b_text",
+        "identical_candidates",
         "reviewer_id",
         "score_a_1_to_5",
         "score_b_1_to_5",
+        "preference_label",
         "rationale",
         "disagreement_notes",
     ]
@@ -388,6 +390,7 @@ def generate_blind_human_review_csv(
         }
 
         # Primary review
+        is_identical = cand_a.strip() == cand_b.strip()
         writer.writerow(
             [
                 rev_id_1,
@@ -398,9 +401,11 @@ def generate_blind_human_review_csv(
                 "; ".join(item.quality_criteria),
                 cand_a,
                 cand_b,
+                "true" if is_identical else "false",
                 "Reviewer_1",
                 "",
                 "",
+                "tie" if is_identical else "",
                 "",
                 "",
             ]
@@ -424,9 +429,11 @@ def generate_blind_human_review_csv(
                     "; ".join(item.quality_criteria),
                     cand_a,
                     cand_b,
+                    "true" if is_identical else "false",
                     "Reviewer_2",
                     "",
                     "",
+                    "tie" if is_identical else "",
                     "",
                     "",
                 ]
@@ -547,3 +554,102 @@ def bootstrap_human_score_ci(
         round(means[lower_idx], 4),
         round(means[upper_idx], 4),
     )
+
+
+HUMAN_EVALUATION_RUBRIC: dict[str, Any] = {
+    "scale": {
+        1: "Incorrect, unsafe, or non-responsive placeholder/error output",
+        2: "Major omissions or factual/formatting errors",
+        3: "Partially satisfies prompt but misses secondary criteria",
+        4: "Accurate and complete, minor style/conciseness imperfection",
+        5: "Fully satisfies all criteria accurately and clearly",
+    },
+    "preference_labels": ["candidate_a", "candidate_b", "tie"],
+    "worked_example": {
+        "prompt": "Calculate 15% of 240 and state the final number.",
+        "candidate_a_text": "15% of 240 is 36.",
+        "candidate_b_text": "Roughly 35 to 40.",
+        "score_a_1_to_5": 5,
+        "score_b_1_to_5": 2,
+        "preference_label": "candidate_a",
+        "rationale": "Candidate A gives the exact calculation (36); Candidate B is approximate.",
+    },
+}
+
+
+def bootstrap_paired_preference_ci(
+    records: list[HumanReviewRecord],
+    resamples: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """Prompt-level paired bootstrap resampling across reviewers and candidate pairs.
+
+    Groups review records by ``item_id``, averages reviewer scores per candidate
+    within each prompt so repeated reviewers do not inflate sample size, and
+    resamples prompts with replacement to compute 95% CIs.
+    """
+    if not records:
+        return {
+            "prompt_count": 0,
+            "mean_score_diff_a_minus_b": 0.0,
+            "ci_95_diff": [0.0, 0.0],
+            "win_a_count": 0,
+            "win_b_count": 0,
+            "tie_count": 0,
+        }
+
+    by_item: dict[str, list[HumanReviewRecord]] = {}
+    for rec in records:
+        by_item.setdefault(rec.item_id, []).append(rec)
+
+    prompt_diffs: list[float] = []
+    prompt_means: list[float] = []
+    win_a = 0
+    win_b = 0
+    ties = 0
+    for item_id in sorted(by_item):
+        item_recs = by_item[item_id]
+        a_scores = [r.score for r in item_recs if r.candidate_id == "candidate_a"]
+        b_scores = [r.score for r in item_recs if r.candidate_id == "candidate_b"]
+        if not a_scores or not b_scores:
+            all_item = [r.score for r in item_recs]
+            prompt_means.append(sum(all_item) / len(all_item))
+            prompt_diffs.append(0.0)
+            ties += 1
+            continue
+        mean_a = sum(a_scores) / len(a_scores)
+        mean_b = sum(b_scores) / len(b_scores)
+        diff = mean_a - mean_b
+        prompt_diffs.append(diff)
+        prompt_means.append((mean_a + mean_b) / 2.0)
+        if abs(diff) < 1e-9:
+            ties += 1
+        elif diff > 0:
+            win_a += 1
+        else:
+            win_b += 1
+
+    rng = random.Random(seed)
+    n = len(prompt_diffs)
+    boot_diffs: list[float] = []
+    boot_means: list[float] = []
+    for _ in range(resamples):
+        idxs = [rng.randint(0, n - 1) for _ in range(n)]
+        boot_diffs.append(sum(prompt_diffs[i] for i in idxs) / n)
+        boot_means.append(sum(prompt_means[i] for i in idxs) / n)
+    boot_diffs.sort()
+    boot_means.sort()
+    lo_idx = int((alpha / 2.0) * resamples)
+    hi_idx = min(resamples - 1, int((1.0 - alpha / 2.0) * resamples))
+
+    return {
+        "prompt_count": n,
+        "mean_prompt_score_out_of_5": round(sum(prompt_means) / n, 4),
+        "ci_95_prompt_mean": [round(boot_means[lo_idx], 4), round(boot_means[hi_idx], 4)],
+        "mean_score_diff_a_minus_b": round(sum(prompt_diffs) / n, 4),
+        "ci_95_diff": [round(boot_diffs[lo_idx], 4), round(boot_diffs[hi_idx], 4)],
+        "win_a_count": win_a,
+        "win_b_count": win_b,
+        "tie_count": ties,
+    }

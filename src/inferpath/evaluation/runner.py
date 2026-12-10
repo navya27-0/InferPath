@@ -10,8 +10,7 @@ from typing import Any
 from inferpath.evaluation.cache_eval import CacheEvaluator
 from inferpath.evaluation.dataset import load_pilot_dataset
 from inferpath.evaluation.freeze_config import (
-    load_registry,
-    register_frozen_config,
+    resolve_frozen_config,
 )
 from inferpath.evaluation.harness import (
     ExperimentHarness,
@@ -54,13 +53,8 @@ def run_full_benchmark_suite(
         f"Loaded {len(items)} items for split '{split}' (Total dataset: {dataset.total_count} items)."
     )
 
-    # Register/ensure frozen config
-    registry = load_registry()
-    if not registry.registered_configs:
-        cfg = register_frozen_config(q_min=0.70)
-        config_hash = cfg.config_hash
-    else:
-        config_hash = list(registry.registered_configs.keys())[0]
+    # Resolve frozen config deterministically by exact contents (dataset hash + q_min + schedule)
+    _, config_hash, _ = resolve_frozen_config(q_min=0.70, register_if_missing=True)
 
     if output_dir:
         out_base = Path(output_dir)
@@ -208,7 +202,6 @@ def run_full_benchmark_suite(
     all_item_ids = [itm.item_id for itm in items]
 
     for sys_id, summaries in all_summaries.items():
-        cost_stats = compute_repeated_run_summary([s.total_cost_usd_calculated for s in summaries])
         qual_stats = compute_repeated_run_summary([s.quality_pass_rate for s in summaries])
         lat_stats = compute_repeated_run_summary([s.avg_latency_ms for s in summaries])
         p95_stats = compute_repeated_run_summary([s.p95_latency_ms for s in summaries])
@@ -261,27 +254,65 @@ def run_full_benchmark_suite(
         cliffs_d = paired_res.cliffs_delta
         effect_interp = paired_res.interpretation
 
-        # Cost savings relative to System A
-        sys_a_cost = sum(s.total_cost_usd_calculated for s in all_summaries["System_A"]) / len(
+        # Compute rates directly from integer counts across all recorded item logs
+        flat_logs = [entry for run_logs in system_runs_logs for entry in run_logs]
+        total_obs = len(flat_logs)
+        passed_int = sum(1 for e in flat_logs if e.get("meets_q_min", False))
+        cache_hits_int = sum(1 for e in flat_logs if e.get("was_cached", False))
+        fallbacks_int = sum(1 for e in flat_logs if e.get("fallback_occurred", False))
+        over_esc_int = sum(1 for e in flat_logs if e.get("is_over_escalation", False))
+        under_esc_int = sum(1 for e in flat_logs if e.get("is_under_escalation", False))
+        answerable_logs = [e for e in flat_logs if e.get("privacy_class", "public") == "public"]
+        restricted_logs = [e for e in flat_logs if e.get("privacy_class", "public") != "public"]
+        answerable_passed_int = sum(1 for e in answerable_logs if e.get("meets_q_min", False))
+        restricted_blocked_int = sum(
+            1
+            for e in restricted_logs
+            if e.get("rule_id") == "R01"
+            or e.get("routed_tier") in ("deterministic_a", "template_b")
+        )
+
+        qual_rate = (passed_int / total_obs) if total_obs > 0 else qual_stats.mean
+        cache_rate = (cache_hits_int / total_obs) if total_obs > 0 else cache_stats.mean
+        fb_rate = (fallbacks_int / total_obs) if total_obs > 0 else fb_stats.mean
+        over_esc_rate = (over_esc_int / total_obs) if total_obs > 0 else over_esc_stats.mean
+        under_esc_rate = (under_esc_int / total_obs) if total_obs > 0 else under_esc_stats.mean
+        answerable_qual_rate = (
+            (answerable_passed_int / len(answerable_logs)) if answerable_logs else 0.0
+        )
+        restricted_policy_rate = (
+            (restricted_blocked_int / len(restricted_logs)) if restricted_logs else 1.0
+        )
+
+        # Cost savings relative to System A using unrounded means (0.0% for System A vs itself)
+        sys_a_cost_raw = sum(s.total_cost_usd_calculated for s in all_summaries["System_A"]) / len(
             all_summaries["System_A"]
         )
-        cost_reduction_pct = (
-            ((sys_a_cost - cost_stats.mean) / sys_a_cost) * 100.0 if sys_a_cost > 0 else 0.0
-        )
+        sys_cost_raw = sum(s.total_cost_usd_calculated for s in summaries) / len(summaries)
+        if sys_id == "System_A":
+            cost_reduction_pct = 0.0
+        else:
+            cost_reduction_pct = (
+                ((sys_a_cost_raw - sys_cost_raw) / sys_a_cost_raw) * 100.0
+                if sys_a_cost_raw > 0
+                else 0.0
+            )
 
         row = {
             "System": sys_id,
-            "Quality_Pass_Rate": f"{qual_stats.mean * 100:.1f}% ± {qual_stats.std * 100:.2f}%",
+            "Quality_Pass_Rate": f"{qual_rate * 100:.1f}% ± {qual_stats.std * 100:.2f}%",
+            "Answerable_Pass_Rate": f"{answerable_qual_rate * 100:.1f}%",
+            "Restricted_Policy_Success": f"{restricted_policy_rate * 100:.1f}%",
             "Quality_95_CI": f"[{bootstrap_ci.ci_lower * 100:.1f}%, {bootstrap_ci.ci_upper * 100:.1f}%]",
-            "Total_Cost_USD": f"${cost_stats.mean:.5f}",
+            "Total_Cost_USD": f"${sys_cost_raw:.5f}",
             "Cost_Reduction_vs_A": f"{cost_reduction_pct:.1f}%",
             "Avg_Latency_ms": f"{lat_stats.mean:.1f} ms",
             "P95_Latency_ms": f"{p95_stats.mean:.1f} ms",
-            "Cache_Hit_Rate": f"{cache_stats.mean * 100:.1f}%",
-            "Fallback_Rate": f"{fb_stats.mean * 100:.1f}%",
+            "Cache_Hit_Rate": f"{cache_rate * 100:.1f}%",
+            "Fallback_Rate": f"{fb_rate * 100:.1f}%",
             "Avg_Cost_Regret": f"${regret_stats.mean:.6f}",
-            "Over_Escalation": f"{over_esc_stats.mean * 100:.1f}%",
-            "Under_Escalation": f"{under_esc_stats.mean * 100:.1f}%",
+            "Over_Escalation": f"{over_esc_rate * 100:.1f}%",
+            "Under_Escalation": f"{under_esc_rate * 100:.1f}%",
             "Energy_Wh": f"{energy_stats.mean:.3f} Wh",
             "Water_mL": f"{water_stats.mean:.3f} mL",
             "Cost_Effect_vs_C": f"d={cliffs_d:.2f} ({effect_interp})"

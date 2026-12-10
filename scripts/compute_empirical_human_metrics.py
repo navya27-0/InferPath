@@ -8,11 +8,13 @@ with explicit [MEASURED] provenance.
 
 from __future__ import annotations
 
+import csv
 import json
 from pathlib import Path
 
 from inferpath.evaluation.human_review import (
     bootstrap_human_score_ci,
+    bootstrap_paired_preference_ci,
     compute_inter_rater_agreement,
     load_human_review_csv,
 )
@@ -47,6 +49,21 @@ def compute_empirical_human_metrics() -> dict:
 
     all_scores = [r.score for r in records]
     mean_score, ci_low, ci_high = bootstrap_human_score_ci(all_scores, resamples=2000, seed=42)
+    paired_bootstrap = bootstrap_paired_preference_ci(records, resamples=2000, seed=42)
+
+    # Audit identical candidate output rate across unique items
+    with open(INPUT_CSV, encoding="utf-8") as f:
+        raw_rows = list(csv.DictReader(f))
+    unique_pairs = {
+        (
+            row["item_id"],
+            row.get("candidate_a_text", "").strip(),
+            row.get("candidate_b_text", "").strip(),
+        )
+        for row in raw_rows
+    }
+    identical_pairs = sum(1 for _, cand_a, cand_b in unique_pairs if cand_a == cand_b)
+    identical_rate = round(identical_pairs / len(unique_pairs), 4) if unique_pairs else 0.0
 
     # Category breakdown if present
     items_count = len(by_item)
@@ -81,6 +98,16 @@ def compute_empirical_human_metrics() -> dict:
             "ci_95_bootstrap": [round(ci_low, 4), round(ci_high, 4)],
             "sample_size_evaluations": len(all_scores),
         },
+        "pair_audit": {
+            "unique_items_count": len(unique_pairs),
+            "identical_candidate_pairs": identical_pairs,
+            "identical_pair_rate": identical_rate,
+            "note": (
+                "Audits how often Candidate A and Candidate B had identical text in data/human_ratings.csv "
+                "(e.g., when both systems returned the same deterministic or fallback response)."
+            ),
+        },
+        "prompt_level_paired_bootstrap": paired_bootstrap,
     }
 
     OUTPUT_JSON.parent.mkdir(parents=True, exist_ok=True)

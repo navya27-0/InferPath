@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from inferpath.cache.canonical_key import CanonicalKeyBuilder
 from inferpath.cache.exact_cache import ExactCache
@@ -32,19 +32,8 @@ from inferpath.models.enums import PrivacyClass, ProvenanceLabel, RouteTier
 from inferpath.models.telemetry import ProvenanceValue
 from inferpath.pipeline import RequestPipeline
 from inferpath.router import (
-    AlwaysLargeRouter,
-    AlwaysSmallRouter,
-    ConfidenceEscalationRouter,
-    ConstraintAwareRouter,
-    CostOnlyRouter,
-    LatencyOnlyRouter,
-    LearnedRouter,
-    OracleRouter,
-    PromptLengthRouter,
-    QualityOnlyRouter,
-    RandomConstrainedRouter,
     RuleBasedRouter,
-    SemanticSimilarityRouter,
+    build_router_for_strategy,
 )
 from inferpath.security.budget import RunBudgetTracker
 from inferpath.validators import CompositeValidator, create_default_validator
@@ -76,6 +65,17 @@ class SystemExecutionSummary(BaseModel):
     over_escalation_rate: float
     under_escalation_rate: float
     route_distribution: dict[str, int]
+    passed_q_count: int = 0
+    cache_hit_count: int = 0
+    fallback_count: int = 0
+    over_escalation_count: int = 0
+    under_escalation_count: int = 0
+    answerable_count: int = 0
+    answerable_passed_count: int = 0
+    answerable_quality_pass_rate: float = 0.0
+    restricted_count: int = 0
+    restricted_blocked_count: int = 0
+    restricted_policy_success_rate: float = 1.0
     mock_coverage_rate: float = 1.0
     unrecognized_mock_prompt_count: int = 0
     validation_failure_count: int = 0
@@ -86,9 +86,13 @@ class RunManifest(BaseModel):
 
     run_id: str
     system_id: str
+    routing_strategy: str = "system_c"
     run_index: int
     adapter_mode: str
     split: str
+    cache_enabled: bool = True
+    fallback_enabled: bool = True
+    model_ids: dict[str, str] = Field(default_factory=dict)
     dataset_version: str
     dataset_sha256: str
     config_hash: str
@@ -114,10 +118,18 @@ class ExperimentHarness:
         budget_tracker: RunBudgetTracker | None = None,
         include_raw_prompts: bool = False,
         disable_cache: bool = False,
+        small_model_id: str | None = None,
+        large_model_id: str | None = None,
+        adapter_factory: Any | None = None,
+        settings: Any | None = None,
     ):
         self.adapter_mode = adapter_mode
         self.q_min = q_min
         self.disable_cache = disable_cache
+        self.small_model_id = small_model_id
+        self.large_model_id = large_model_id
+        self.adapter_factory = adapter_factory
+        self.base_settings = settings
         self.judge = judge or MockJudge()
         self.is_real_judge = judge is not None and not isinstance(judge, MockJudge)
         self.budget_tracker = budget_tracker
@@ -149,11 +161,22 @@ class ExperimentHarness:
     ) -> RequestPipeline:
         """Instantiates RequestPipeline configured specifically for the target system or ablation."""
         bt = budget_tracker if budget_tracker is not None else self.budget_tracker
-        settings = load_settings()
+        settings = (
+            self.base_settings.model_copy(deep=True)
+            if self.base_settings is not None
+            else load_settings()
+        )
+        if self.small_model_id:
+            settings.openrouter.small_model = self.small_model_id
+        if self.large_model_id:
+            settings.openrouter.large_model = self.large_model_id
         settings.database_path = cache_db_path
         pricing = load_pricing_table()
 
-        if self.adapter_mode == "real":
+        if self.adapter_factory is not None:
+            small_adapter = self.adapter_factory("small", settings.openrouter.small_model)
+            large_adapter = self.adapter_factory("large", settings.openrouter.large_model)
+        elif self.adapter_mode == "real":
             if not settings.openrouter.api_key:
                 raise RuntimeError(
                     "Real-provider experiment requested but OPENROUTER_API_KEY is not configured! "
@@ -176,14 +199,13 @@ class ExperimentHarness:
             large_adapter = MockLargeModel()
 
         router = None
-        if system_id == "System_A" or system_id == "router_always_large":
-            # Large-only baseline: no cache, no fallback, AlwaysLargeRouter
+        routing_strategy: str | None = None
+        if system_id in ("System_A", "router_always_large"):
             settings.routing.enable_cache = False
             settings.routing.enable_fallback = False
             validator = None
-            router = AlwaysLargeRouter(routing_settings=settings.routing)
+            routing_strategy = "system_a"
         elif system_id == "System_B":
-            # Cache + Rules + Large: exact cache on, fallback off
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = False
             validator = None
@@ -198,72 +220,49 @@ class ExperimentHarness:
 
             router = NoSmallModelRouter(routing_settings=settings.routing)
         elif system_id == "System_C":
-            # Full InferPath (Constraint-aware cost-quality optimization)
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = True
             validator = create_default_validator()
-            router = ConstraintAwareRouter(routing_settings=settings.routing, pricing_table=pricing)
+            routing_strategy = "system_c"
         elif system_id in ("System_Learned", "router_learned"):
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = True
             validator = create_default_validator()
-            router = LearnedRouter(routing_settings=settings.routing, pricing_table=pricing)
+            routing_strategy = "system_learned"
         elif system_id in ("System_Small", "router_always_small"):
             settings.routing.enable_cache = False
             settings.routing.enable_fallback = False
             validator = None
-            router = AlwaysSmallRouter(routing_settings=settings.routing)
-        elif system_id in ("System_Oracle", "router_oracle"):
+            routing_strategy = "system_small"
+        elif system_id in (
+            "System_Oracle",
+            "router_oracle",
+            "System_QualityOnly",
+            "router_quality_only",
+            "System_CostOnly",
+            "router_cost_only",
+            "System_LatencyOnly",
+            "router_latency_only",
+        ):
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = False
             validator = create_default_validator()
-            router = OracleRouter(routing_settings=settings.routing, pricing_table=pricing)
-        elif system_id == "router_rules":
+            routing_strategy = system_id
+        elif system_id in (
+            "router_rules",
+            "System_RandomConstrained",
+            "router_random_constrained",
+            "System_ConfidenceEscalation",
+            "router_confidence_escalation",
+            "System_PromptLength",
+            "router_prompt_length",
+            "System_SemanticSimilarity",
+            "router_semantic_similarity",
+        ):
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = True
             validator = create_default_validator()
-            router = RuleBasedRouter(routing_settings=settings.routing)
-        elif system_id in ("System_RandomConstrained", "router_random_constrained"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = True
-            validator = create_default_validator()
-            router = RandomConstrainedRouter(
-                routing_settings=settings.routing, pricing_table=pricing
-            )
-        elif system_id in ("System_ConfidenceEscalation", "router_confidence_escalation"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = True
-            validator = create_default_validator()
-            router = ConfidenceEscalationRouter(
-                routing_settings=settings.routing, pricing_table=pricing
-            )
-        elif system_id in ("System_PromptLength", "router_prompt_length"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = True
-            validator = create_default_validator()
-            router = PromptLengthRouter(routing_settings=settings.routing, pricing_table=pricing)
-        elif system_id in ("System_QualityOnly", "router_quality_only"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = False
-            validator = create_default_validator()
-            router = QualityOnlyRouter(routing_settings=settings.routing, pricing_table=pricing)
-        elif system_id in ("System_CostOnly", "router_cost_only"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = False
-            validator = create_default_validator()
-            router = CostOnlyRouter(routing_settings=settings.routing, pricing_table=pricing)
-        elif system_id in ("System_LatencyOnly", "router_latency_only"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = False
-            validator = create_default_validator()
-            router = LatencyOnlyRouter(routing_settings=settings.routing, pricing_table=pricing)
-        elif system_id in ("System_SemanticSimilarity", "router_semantic_similarity"):
-            settings.routing.enable_cache = True
-            settings.routing.enable_fallback = True
-            validator = create_default_validator()
-            router = SemanticSimilarityRouter(
-                routing_settings=settings.routing, pricing_table=pricing
-            )
+            routing_strategy = system_id
         elif system_id == "ablation_no_templates":
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = True
@@ -296,26 +295,37 @@ class ExperimentHarness:
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = False
             validator = create_default_validator()
+            routing_strategy = "system_c"
         elif system_id == "ablation_no_cache":
             settings.routing.enable_cache = False
             settings.routing.enable_fallback = True
             validator = create_default_validator()
+            routing_strategy = "system_c"
         elif system_id == "ablation_no_validation":
             settings.routing.enable_cache = True
             settings.routing.enable_fallback = False
             validator = CompositeValidator(
                 validators=[]
             )  # Empty validator: validation always passes
+            routing_strategy = "system_c"
         else:
             raise ValueError(f"Unknown system or ablation identifier: {system_id}")
 
         if self.disable_cache:
             settings.routing.enable_cache = False
 
+        if router is None and routing_strategy is not None:
+            _, router = build_router_for_strategy(
+                strategy=routing_strategy,
+                routing_settings=settings.routing,
+                pricing_table=pricing,
+            )
+
         pipe = RequestPipeline(
             settings=settings,
             pricing_table=pricing,
             router=router,
+            routing_strategy=routing_strategy,
             cache=ExactCache(db_path=cache_db_path),
             validator=validator,
             small_adapter=small_adapter,
@@ -377,6 +387,17 @@ class ExperimentHarness:
         under_esc_count = 0
         unrecognized_mock_count = 0
         validation_fail_count = 0
+        answerable_count = 0
+        answerable_passed_count = 0
+        restricted_count = 0
+        restricted_blocked_count = 0
+
+        small_model_id = str(getattr(pipeline.small_adapter, "model_id", "mock-small"))
+        large_model_id = str(getattr(pipeline.large_adapter, "model_id", "mock-large"))
+        judge_model_id = str(getattr(self.judge, "judge_model_id", "mock-judge-v1"))
+        eff_strategy = getattr(pipeline, "routing_strategy_name", system_id)
+        cache_enabled = bool(pipeline.settings.routing.enable_cache)
+        fallback_enabled = bool(pipeline.settings.routing.enable_fallback)
 
         for item in ordered_items:
             req = UserRequest(
@@ -387,12 +408,16 @@ class ExperimentHarness:
                 task_parameters=item.task_parameters,
             )
 
-            # System execution overrides for baselines
-            if system_id == "System_A":
-                # Bypass rules/templates/small model; force Large Model D if eligible
-                can_tx, _ = pipeline.privacy_enforcer.can_transmit_externally(
-                    req, RouteTier.LARGE_MODEL_D
-                )
+            # System execution overrides for unconditional baselines (System_A, System_Small)
+            if system_id in (
+                "System_A",
+                "router_always_large",
+                "System_Small",
+                "router_always_small",
+            ):
+                is_large = system_id in ("System_A", "router_always_large")
+                target_tier = RouteTier.LARGE_MODEL_D if is_large else RouteTier.SMALL_MODEL_C
+                can_tx, _ = pipeline.privacy_enforcer.can_transmit_externally(req, target_tier)
                 if not can_tx:
                     decision = RoutingDecision(
                         selected_tier=RouteTier.DETERMINISTIC_A,
@@ -418,9 +443,13 @@ class ExperimentHarness:
                     )
                 else:
                     decision = RoutingDecision(
-                        selected_tier=RouteTier.LARGE_MODEL_D,
-                        rule_id="BASELINE_LARGE_A",
-                        reason="Forced System A large model baseline",
+                        selected_tier=target_tier,
+                        rule_id="BASELINE_LARGE_A" if is_large else "BASELINE_SMALL",
+                        reason=(
+                            "Forced System A large model baseline"
+                            if is_large
+                            else "Forced System Small small model baseline"
+                        ),
                         confidence=1.0,
                     )
                     h_out = pipeline._execute_tier(req, decision, decision.selected_tier)
@@ -578,11 +607,14 @@ class ExperimentHarness:
                     else:
                         raise
 
-            # Evaluate quality
+            # Evaluate quality: legitimate clarifications (needs_clarification=True) should not be
+            # penalized for validation_passed=False when their rubric+judge quality meets q_min.
             checker_res = evaluate_output(res.final_output, item)
             judge_res = self.judge.evaluate(item, res.final_output, q_min=self.q_min)
             final_quality = (checker_res.score * 0.6) + (judge_res.score * 0.4)
-            meets_q = final_quality >= self.q_min and res.validation_passed
+            meets_q = final_quality >= self.q_min and (
+                res.validation_passed or res.needs_clarification
+            )
 
             if meets_q:
                 passed_q_count += 1
@@ -650,6 +682,19 @@ class ExperimentHarness:
             if not res.validation_passed:
                 validation_fail_count += 1
 
+            is_answerable = item.privacy_class == PrivacyClass.PUBLIC
+            if is_answerable:
+                answerable_count += 1
+                if meets_q:
+                    answerable_passed_count += 1
+            else:
+                restricted_count += 1
+                if res.rule_id == "R01" or res.final_tier in (
+                    RouteTier.DETERMINISTIC_A,
+                    RouteTier.TEMPLATE_B,
+                ):
+                    restricted_blocked_count += 1
+
             item_logs.append(
                 {
                     "item_id": item.item_id,
@@ -657,6 +702,10 @@ class ExperimentHarness:
                     "tier": item.tier,
                     "task_category": item.task_category,
                     "privacy_class": item.privacy_class.value,
+                    "is_answerable": is_answerable,
+                    "routing_strategy": eff_strategy,
+                    "cache_enabled": cache_enabled,
+                    "q_min": self.q_min,
                     "prompt_sha256": prompt_sha256,
                     "prompt": prompt_text,
                     "response_text": resp_text,
@@ -729,6 +778,21 @@ class ExperimentHarness:
             over_escalation_rate=round(over_esc_count / n_items, 4) if n_items else 0.0,
             under_escalation_rate=round(under_esc_count / n_items, 4) if n_items else 0.0,
             route_distribution=route_dist,
+            passed_q_count=passed_q_count,
+            cache_hit_count=cache_hit_count,
+            fallback_count=fallback_count,
+            over_escalation_count=over_esc_count,
+            under_escalation_count=under_esc_count,
+            answerable_count=answerable_count,
+            answerable_passed_count=answerable_passed_count,
+            answerable_quality_pass_rate=(
+                round(answerable_passed_count / answerable_count, 4) if answerable_count else 0.0
+            ),
+            restricted_count=restricted_count,
+            restricted_blocked_count=restricted_blocked_count,
+            restricted_policy_success_rate=(
+                round(restricted_blocked_count / restricted_count, 4) if restricted_count else 1.0
+            ),
             mock_coverage_rate=mock_cov_rate,
             unrecognized_mock_prompt_count=unrecognized_mock_count,
             validation_failure_count=validation_fail_count,
@@ -744,9 +808,17 @@ class ExperimentHarness:
         manifest = RunManifest(
             run_id=run_id,
             system_id=system_id,
+            routing_strategy=eff_strategy,
             run_index=run_index,
             adapter_mode=self.adapter_mode,
             split=split,
+            cache_enabled=cache_enabled,
+            fallback_enabled=fallback_enabled,
+            model_ids={
+                "small_model": small_model_id,
+                "large_model": large_model_id,
+                "judge_model": judge_model_id,
+            },
             dataset_version="1.0.0",
             dataset_sha256=dataset_sha,
             config_hash=config_hash,

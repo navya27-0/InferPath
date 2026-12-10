@@ -434,6 +434,9 @@ def run_real_evaluation(
     pricing_date: str = "2026-10-01",
     fixture_mode: bool = False,
     dry_run: bool = False,
+    adapter_factory: Any | None = None,
+    judge: Any | None = None,
+    output_dir: Path | str | None = None,
 ) -> int:
     settings = load_settings()
     small_model_id = small_model or settings.openrouter.small_model
@@ -452,7 +455,7 @@ def run_real_evaluation(
         )
 
     api_key = os.getenv("OPENROUTER_API_KEY")
-    if not api_key or api_key.startswith("your_") or api_key == "":
+    if adapter_factory is None and (not api_key or api_key.startswith("your_") or api_key == ""):
         print("\n" + "=" * 70)
         print("ERROR: OPENROUTER_API_KEY is not set or contains a placeholder.")
         print("=" * 70)
@@ -494,28 +497,32 @@ def run_real_evaluation(
     )
     print(f"Small Model: {small_model_id}")
     print(f"Large Model: {large_model_id}")
-    print(f"Output Directory: {OUTPUT_REAL_DIR}")
-
-    OUTPUT_REAL_DIR.mkdir(parents=True, exist_ok=True)
+    out_dir = Path(output_dir) if output_dir is not None else OUTPUT_REAL_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Output Directory: {out_dir}")
     budget_tracker = RunBudgetTracker(max_budget_usd=max_budget_usd)
 
     from inferpath.evaluation.judge import OpenRouterJudge
 
-    judge = OpenRouterJudge(
+    active_judge = judge or OpenRouterJudge(
         judge_model_id=small_model_id,
-        api_key=api_key,
+        api_key=api_key or "",
         base_url=settings.openrouter.base_url,
         budget_tracker=budget_tracker,
     )
 
     harness = ExperimentHarness(
         adapter_mode="real",
-        output_base_dir=OUTPUT_REAL_DIR,
+        output_base_dir=out_dir,
         q_min=0.70,
-        judge=judge,
+        judge=active_judge,
         budget_tracker=budget_tracker,
         include_raw_prompts=True,
         disable_cache=disable_cache,
+        small_model_id=small_model_id,
+        large_model_id=large_model_id,
+        adapter_factory=adapter_factory,
+        settings=settings,
     )
 
     systems_to_test = ["System_Small", "System_C", "System_A"]
@@ -562,7 +569,7 @@ def run_real_evaluation(
             logs_by_system[sys_id] = all_logs
 
             # Save raw responses per system
-            raw_path = OUTPUT_REAL_DIR / f"raw_responses_{sys_id}.json"
+            raw_path = out_dir / f"raw_responses_{sys_id}.json"
             with open(raw_path, "w", encoding="utf-8") as f:
                 json.dump(all_logs, f, indent=2)
 
@@ -624,7 +631,7 @@ def run_real_evaluation(
             logs_by_system["System_A"], logs_by_system["System_C"]
         )
 
-    summary_file = OUTPUT_REAL_DIR / "real_pilot_summary.json"
+    summary_file = out_dir / "real_pilot_summary.json"
     with open(summary_file, "w", encoding="utf-8") as f:
         json.dump(
             {

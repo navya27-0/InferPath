@@ -418,3 +418,68 @@ def test_cache_evaluator_cold_vs_warm():
         assert warm_m.cache_hits == 2
         assert warm_m.hit_rate_overall == 1.0
         assert warm_m.inappropriate_hits == 0
+
+
+def test_french_template_prompt_avoids_english_template():
+    from inferpath.models.domain import PrivacyClass, TaskParameters, UserRequest
+    from inferpath.router.analyzer import RequestAnalyzer
+    from inferpath.router.strategies import ConstraintAwareRouter
+
+    req = UserRequest(
+        request_id="req-fr-1",
+        prompt="Rédigez un e-mail formel au client Acme Corp concernant le retard de facture.",
+        privacy_class=PrivacyClass.PUBLIC,
+        task_parameters=TaskParameters(language="fr"),
+    )
+    analyzer = RequestAnalyzer()
+    profile = analyzer.analyze(req)
+    assert profile.language == "fr"
+
+    router = ConstraintAwareRouter()
+    decision = router.route(req)
+    assert decision.selected_tier.value != "template_b"
+
+
+def test_harness_separates_answerable_and_restricted_and_allows_clarification():
+    from inferpath.evaluation.harness import ExperimentHarness
+
+    items = [
+        DatasetItem(
+            item_id="tmpl_clarify_1",
+            task_family_id="fam_tmpl",
+            task_category="templated_documents",
+            tier="easy",
+            split="dev",
+            prompt="Write a formal email to Alice about the schedule update.",
+            privacy_class="public",
+            checker_type="rubric",
+            checker_config={"required_keywords": ["please provide", "sender"]},
+            quality_criteria=["asks for missing fields"],
+        ),
+        DatasetItem(
+            item_id="restricted_1",
+            task_family_id="fam_priv",
+            task_category="summarization",
+            tier="moderate",
+            split="dev",
+            prompt="Summarize this confidential acquisition memo.",
+            privacy_class="confidential_private",
+            checker_type="rubric",
+            checker_config={"required_keywords": []},
+            quality_criteria=[],
+        ),
+    ]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+        harness = ExperimentHarness(adapter_mode="simulated", output_base_dir=tmpdir)
+        summary, _manifest, _logs = harness.run_evaluation(
+            system_id="System_C",
+            items=items,
+            run_index=1,
+            split="dev",
+        )
+        assert summary.answerable_count == 1
+        assert summary.restricted_count == 1
+        assert summary.restricted_blocked_count == 1
+        assert summary.restricted_policy_success_rate == 1.0
+        assert summary.answerable_passed_count == 1
+        assert summary.answerable_quality_pass_rate == 1.0

@@ -72,6 +72,34 @@ def main() -> int:
             [py, "scripts/run_expanded_human_study.py"],
         ),
         ("Public Reproducibility Manifest Generator", [py, "scripts/generate_public_manifest.py"]),
+        (
+            "Simulated Benchmark Suite (Dev Split)",
+            [
+                py,
+                "-m",
+                "inferpath.evaluation.runner",
+                "--mode",
+                "simulated",
+                "--split",
+                "dev",
+                "--repeats",
+                "3",
+            ],
+        ),
+        (
+            "Simulated Benchmark Suite (Test Split)",
+            [
+                py,
+                "-m",
+                "inferpath.evaluation.runner",
+                "--mode",
+                "simulated",
+                "--split",
+                "test",
+                "--repeats",
+                "3",
+            ],
+        ),
         ("README Results Table Synchronization", [py, "scripts/update_readme_results.py"]),
     ]
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel
 
@@ -249,3 +249,70 @@ class OracleEvaluator:
                 rec.is_under_escalation = r_idx < o_idx and not rec.routed_meets_q_min
 
         return rec
+
+
+def build_outcome_training_rows(
+    items: list[DatasetItem],
+    oracle_evaluator: OracleEvaluator | None = None,
+    q_min: float = 0.70,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Builds prompt-tier outcome rows from dev-split items using OracleEvaluator.
+
+    Returns:
+        (eligible_rows, full_tier_grid) where:
+        - eligible_rows contains one dict per (item, eligible_tier) with pre-routing
+          metadata, ``passed`` (bool), ``cost_usd`` (float), and ``latency_ms`` (float).
+        - full_tier_grid records all 4 tiers per item, marking ineligible/untried tiers
+          with ``None`` for ``passed``, ``cost_usd``, and ``latency_ms``.
+    """
+    if oracle_evaluator is None:
+        from inferpath.pipeline import RequestPipeline
+
+        evaluator = OracleEvaluator(pipeline=RequestPipeline(), q_min=q_min)
+    else:
+        evaluator = oracle_evaluator
+    eligible_rows: list[dict[str, Any]] = []
+    full_tier_grid: list[dict[str, Any]] = []
+
+    for item in items:
+        rec = evaluator.evaluate_item_routes(item)
+        for tier in (
+            RouteTier.DETERMINISTIC_A,
+            RouteTier.TEMPLATE_B,
+            RouteTier.SMALL_MODEL_C,
+            RouteTier.LARGE_MODEL_D,
+        ):
+            res = rec.route_results.get(tier.value)
+            if res is None or not res.is_eligible:
+                full_tier_grid.append(
+                    {
+                        "item_id": item.item_id,
+                        "task_family_id": item.task_family_id,
+                        "split": item.split,
+                        "tier": tier.value,
+                        "is_eligible": False,
+                        "passed": None,
+                        "quality_score": None,
+                        "cost_usd": None,
+                        "latency_ms": None,
+                    }
+                )
+                continue
+
+            row = {
+                "item_id": item.item_id,
+                "task_family_id": item.task_family_id,
+                "split": item.split,
+                "prompt": item.prompt,
+                "privacy_class": item.privacy_class,
+                "tier": tier.value,
+                "is_eligible": True,
+                "passed": bool(res.meets_q_min and res.validation_passed),
+                "quality_score": float(res.quality_score),
+                "cost_usd": float(res.cost_usd_calculated),
+                "latency_ms": float(res.latency_ms),
+            }
+            eligible_rows.append(row)
+            full_tier_grid.append(row)
+
+    return eligible_rows, full_tier_grid

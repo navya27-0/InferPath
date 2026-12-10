@@ -107,3 +107,69 @@ def test_summarize_system_logs_computes_cost_per_success_and_task_breakdown():
     assert stats["quality_by_task"]["classification"]["cost_per_successful_answer_usd"] == 0.0002
     assert stats["quality_by_task"]["summarization"]["quality_pass_rate"] == 1.0
     assert stats["quality_by_task"]["summarization"]["cost_per_successful_answer_usd"] == 0.0004
+
+
+def test_run_real_evaluation_propagates_model_overrides_and_records_logs(tmp_path):
+    """Verify CLI model overrides reach ExperimentHarness adapters, judge, and summary."""
+    from inferpath.evaluation.judge import MockJudge
+    from inferpath.handlers.mock_adapter import ModelResult
+    from inferpath.models.enums import ProvenanceLabel
+    from scripts.run_real_evaluation import run_real_evaluation
+
+    recorded_calls: list[tuple[str, str]] = []
+
+    class RecordingAdapter:
+        def __init__(self, role: str, model_id: str) -> None:
+            self.role = role
+            self.model_id = model_id
+
+        def generate(self, prompt: str, **kwargs) -> ModelResult:
+            recorded_calls.append((self.role, self.model_id))
+            return ModelResult(
+                text=f"[{self.model_id}] summary answer for {prompt[:20]}",
+                input_tokens=12,
+                output_tokens=10,
+                latency_ms=15.0,
+                model_id=self.model_id,
+                model_version=self.model_id,
+                price_table_date="2026-10-01",
+                source=ProvenanceLabel.MEASURED,
+                cost_usd_calculated=0.00001 if self.role == "small" else 0.0002,
+            )
+
+        async def generate_async(self, prompt: str, **kwargs) -> ModelResult:
+            return self.generate(prompt, **kwargs)
+
+    custom_small = "custom/small-model-v1"
+    custom_large = "custom/large-model-v2"
+
+    rc = run_real_evaluation(
+        sample_size=4,
+        max_budget_usd=1.0,
+        repeats=1,
+        split="test",
+        disable_cache=True,
+        small_model=custom_small,
+        large_model=custom_large,
+        adapter_factory=lambda role, mid: RecordingAdapter(role, mid),
+        judge=MockJudge(),
+        output_dir=tmp_path,
+    )
+    assert rc == 0
+
+    summary = json.loads((tmp_path / "real_pilot_summary.json").read_text(encoding="utf-8"))
+    assert summary["small_model_id"] == custom_small
+    assert summary["large_model_id"] == custom_large
+    assert summary["cache_enabled"] is False
+    assert len(summary["results"]) == 3
+    for row in summary["results"]:
+        assert row["cache_hit_rate"] == 0.0
+        assert row["total_items"] == 4
+        if row["system"] == "System_A":
+            assert row["model_id"] == custom_large
+        else:
+            assert row["model_id"] == custom_small
+
+    # Recording adapters must have received the exact CLI override model IDs
+    assert any(role == "small" and mid == custom_small for role, mid in recorded_calls)
+    assert any(role == "large" and mid == custom_large for role, mid in recorded_calls)
